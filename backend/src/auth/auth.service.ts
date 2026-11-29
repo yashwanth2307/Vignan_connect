@@ -41,6 +41,17 @@ export class AuthService implements OnApplicationBootstrap {
   }
 
   async initSeed() {
+    try {
+      await this.prisma.$executeRawUnsafe(`ALTER TYPE "UserRole" ADD VALUE IF NOT EXISTS 'FEE_ADMIN';`);
+    } catch (e: any) {
+      console.warn('ALTER TYPE FEE_ADMIN notice:', e?.message || e);
+    }
+    try {
+      await this.prisma.$executeRawUnsafe(`ALTER TYPE "UserRole" ADD VALUE IF NOT EXISTS 'LIBRARY_ADMIN';`);
+    } catch (e: any) {
+      console.warn('ALTER TYPE LIBRARY_ADMIN notice:', e?.message || e);
+    }
+
     const adminPassword = await bcrypt.hash('Admin@123', 12);
     await this.prisma.user.upsert({
       where: { email: 'admin@vignan.edu' },
@@ -109,6 +120,9 @@ export class AuthService implements OnApplicationBootstrap {
     // On-demand self-provisioning for core administrative roles if not yet in database
     if (!user) {
       if (normalizedEmail === 'libraryadmin@vignan.edu') {
+        try {
+          await this.prisma.$executeRawUnsafe(`ALTER TYPE "UserRole" ADD VALUE IF NOT EXISTS 'LIBRARY_ADMIN';`);
+        } catch (_) {}
         const passwordHash = await bcrypt.hash('Libraryadmin@123', 12);
         user = await this.prisma.user.upsert({
           where: { email: 'libraryadmin@vignan.edu' },
@@ -126,6 +140,9 @@ export class AuthService implements OnApplicationBootstrap {
           },
         });
       } else if (normalizedEmail === 'feeadmin@vignan.edu') {
+        try {
+          await this.prisma.$executeRawUnsafe(`ALTER TYPE "UserRole" ADD VALUE IF NOT EXISTS 'FEE_ADMIN';`);
+        } catch (_) {}
         const passwordHash = await bcrypt.hash('Feeadmin@123', 12);
         user = await this.prisma.user.upsert({
           where: { email: 'feeadmin@vignan.edu' },
