@@ -29,10 +29,21 @@ export default function FeeAdminDashboard() {
     const [dues, setDues] = useState<any[]>([]);
     const [payments, setPayments] = useState<any[]>([]);
     const [structures, setStructures] = useState<any[]>([]);
+    const [staffList, setStaffList] = useState<any[]>([]);
     const [loading, setLoading] = useState(true);
 
     const [searchQuery, setSearchQuery] = useState('');
     const [statusFilter, setStatusFilter] = useState('');
+
+    // Modal state for adding fee staff account
+    const [showStaffModal, setShowStaffModal] = useState(false);
+    const [staffForm, setStaffForm] = useState({
+        name: '',
+        email: '',
+        phone: '',
+        password: '',
+    });
+    const [submittingStaff, setSubmittingStaff] = useState(false);
 
     // Modal state for recording payment
     const [showRecordModal, setShowRecordModal] = useState(false);
@@ -59,21 +70,45 @@ export default function FeeAdminDashboard() {
     const loadData = async () => {
         try {
             setLoading(true);
-            const [overviewRes, duesRes, paymentsRes, structuresRes] = await Promise.all([
+            const [overviewRes, duesRes, paymentsRes, structuresRes, staffRes] = await Promise.all([
                 api.get<any>('/fees/admin/overview').catch(() => null),
                 api.get<any[]>('/fees/admin/dues').catch(() => []),
                 api.get<any[]>('/fees/admin/payments').catch(() => []),
                 api.get<any[]>('/fees/structures').catch(() => []),
+                api.get<any[]>('/users?role=FEE_ADMIN').catch(() => []),
             ]);
 
             setOverview(overviewRes);
             setDues(duesRes || []);
             setPayments(paymentsRes || []);
             setStructures(structuresRes || []);
+            setStaffList(staffRes || []);
         } catch (err) {
             console.error('Failed to load fee admin data:', err);
         } finally {
             setLoading(false);
+        }
+    };
+
+    const handleCreateStaff = async (e: React.FormEvent) => {
+        e.preventDefault();
+        try {
+            setSubmittingStaff(true);
+            await api.post('/users/staff', {
+                name: staffForm.name,
+                email: staffForm.email,
+                phone: staffForm.phone || undefined,
+                role: 'FEE_ADMIN',
+                password: staffForm.password || undefined,
+            });
+            setShowStaffModal(false);
+            setStaffForm({ name: '', email: '', phone: '', password: '' });
+            await loadData();
+            alert('New Fee Management account created successfully!');
+        } catch (err: any) {
+            alert(err.message || 'Failed to create Fee Admin account');
+        } finally {
+            setSubmittingStaff(false);
         }
     };
 
@@ -196,7 +231,7 @@ export default function FeeAdminDashboard() {
                         Autonomous financial control, collection reconciliation, student dues ledgers, and transit pass clearance.
                     </p>
                 </div>
-                <div className="flex items-center gap-2">
+                <div className="flex items-center gap-2 flex-wrap">
                     <Button onClick={() => setShowRecordModal(true)} className="gap-2 bg-blue-600 hover:bg-blue-700">
                         <Receipt className="w-4 h-4" />
                         Record Fee Payment
@@ -204,6 +239,10 @@ export default function FeeAdminDashboard() {
                     <Button onClick={() => setShowStructureModal(true)} variant="outline" className="gap-2">
                         <Plus className="w-4 h-4" />
                         New Fee Structure
+                    </Button>
+                    <Button onClick={() => setShowStaffModal(true)} variant="outline" className="gap-2 border-indigo-300 text-indigo-700 dark:text-indigo-300">
+                        <Users className="w-4 h-4" />
+                        Add Fee Staff Account
                     </Button>
                 </div>
             </div>
@@ -293,6 +332,10 @@ export default function FeeAdminDashboard() {
                     <TabsTrigger value="structures" className="gap-2">
                         <FileSpreadsheet className="w-4 h-4" />
                         Fee Structures ({structures.length})
+                    </TabsTrigger>
+                    <TabsTrigger value="staff" className="gap-2">
+                        <Users className="w-4 h-4" />
+                        Fee Staff Accounts ({staffList.length})
                     </TabsTrigger>
                 </TabsList>
 
@@ -542,7 +585,141 @@ export default function FeeAdminDashboard() {
                         ))}
                     </div>
                 </TabsContent>
+
+                {/* TAB 4: Fee Staff Accounts */}
+                <TabsContent value="staff" className="space-y-4">
+                    <Card>
+                        <CardHeader className="pb-3 flex flex-row justify-between items-center">
+                            <div>
+                                <CardTitle className="text-lg font-bold">Fee Management Team Accounts</CardTitle>
+                                <p className="text-xs text-[hsl(var(--muted-foreground))]">
+                                    Create individual credentials for accountants, fee clerks, and finance officers who operate the Fee Administration portal.
+                                </p>
+                            </div>
+                            <Button size="sm" onClick={() => setShowStaffModal(true)} className="gap-1.5 bg-blue-600 hover:bg-blue-700">
+                                <Plus className="w-4 h-4" />
+                                Add Fee Officer
+                            </Button>
+                        </CardHeader>
+                        <CardContent>
+                            <div className="overflow-x-auto rounded-lg border border-[hsl(var(--border))]">
+                                <table className="w-full text-sm text-left">
+                                    <thead className="bg-[hsl(var(--muted))] text-[hsl(var(--muted-foreground))] text-xs uppercase font-medium">
+                                        <tr>
+                                            <th className="px-4 py-3">Officer Name</th>
+                                            <th className="px-4 py-3">Email</th>
+                                            <th className="px-4 py-3">Phone</th>
+                                            <th className="px-4 py-3 text-center">Role</th>
+                                            <th className="px-4 py-3 text-center">Status</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody className="divide-y divide-[hsl(var(--border))]">
+                                        {staffList.length === 0 ? (
+                                            <tr>
+                                                <td colSpan={5} className="text-center py-8 text-[hsl(var(--muted-foreground))]">
+                                                    No additional fee staff accounts created yet.
+                                                </td>
+                                            </tr>
+                                        ) : (
+                                            staffList.map((st) => (
+                                                <tr key={st.id} className="hover:bg-[hsl(var(--muted)/0.5)]">
+                                                    <td className="px-4 py-3 font-semibold text-gray-900 dark:text-gray-100">
+                                                        {st.name}
+                                                    </td>
+                                                    <td className="px-4 py-3 font-mono text-xs text-blue-600">
+                                                        {st.email}
+                                                    </td>
+                                                    <td className="px-4 py-3 text-xs font-mono">
+                                                        {st.phone || 'N/A'}
+                                                    </td>
+                                                    <td className="px-4 py-3 text-center">
+                                                        <Badge variant="outline" className="font-mono text-[10px]">
+                                                            {st.role}
+                                                        </Badge>
+                                                    </td>
+                                                    <td className="px-4 py-3 text-center">
+                                                        <Badge className={st.isActive ? 'bg-emerald-600 text-white text-[10px]' : 'bg-slate-500 text-white text-[10px]'}>
+                                                            {st.isActive ? 'ACTIVE' : 'INACTIVE'}
+                                                        </Badge>
+                                                    </td>
+                                                </tr>
+                                            ))
+                                        )}
+                                    </tbody>
+                                </table>
+                            </div>
+                        </CardContent>
+                    </Card>
+                </TabsContent>
             </Tabs>
+
+            {/* Modal: Add Fee Staff Account */}
+            <Dialog open={showStaffModal} onOpenChange={setShowStaffModal}>
+                <DialogContent className="sm:max-w-[440px]">
+                    <DialogHeader>
+                        <DialogTitle className="flex items-center gap-2">
+                            <Users className="w-5 h-5 text-blue-600" />
+                            Create Fee Management Account
+                        </DialogTitle>
+                    </DialogHeader>
+                    <form onSubmit={handleCreateStaff} className="space-y-4 pt-2">
+                        <div>
+                            <label className="text-xs font-medium text-[hsl(var(--foreground))] block mb-1">
+                                Officer / Clerk Full Name *
+                            </label>
+                            <Input
+                                placeholder="e.g. K. Suresh (Accounts Clerk)"
+                                value={staffForm.name}
+                                onChange={(e) => setStaffForm({ ...staffForm, name: e.target.value })}
+                                required
+                            />
+                        </div>
+                        <div>
+                            <label className="text-xs font-medium text-[hsl(var(--foreground))] block mb-1">
+                                Official Email Address *
+                            </label>
+                            <Input
+                                type="email"
+                                placeholder="e.g. accounts2@vignan.edu"
+                                value={staffForm.email}
+                                onChange={(e) => setStaffForm({ ...staffForm, email: e.target.value })}
+                                required
+                            />
+                        </div>
+                        <div>
+                            <label className="text-xs font-medium text-[hsl(var(--foreground))] block mb-1">
+                                Phone Number
+                            </label>
+                            <Input
+                                type="tel"
+                                placeholder="e.g. 9848012345"
+                                value={staffForm.phone}
+                                onChange={(e) => setStaffForm({ ...staffForm, phone: e.target.value })}
+                            />
+                        </div>
+                        <div>
+                            <label className="text-xs font-medium text-[hsl(var(--foreground))] block mb-1">
+                                Account Password *
+                            </label>
+                            <Input
+                                type="password"
+                                placeholder="Set initial password..."
+                                value={staffForm.password}
+                                onChange={(e) => setStaffForm({ ...staffForm, password: e.target.value })}
+                                required
+                            />
+                        </div>
+                        <DialogFooter className="pt-3">
+                            <Button type="button" variant="ghost" onClick={() => setShowStaffModal(false)}>
+                                Cancel
+                            </Button>
+                            <Button type="submit" disabled={submittingStaff} className="bg-blue-600 hover:bg-blue-700">
+                                {submittingStaff ? <Loader2 className="w-4 h-4 animate-spin" /> : 'Create Fee Account'}
+                            </Button>
+                        </DialogFooter>
+                    </form>
+                </DialogContent>
+            </Dialog>
 
             {/* Modal: Record Fee Payment */}
             <Dialog open={showRecordModal} onOpenChange={setShowRecordModal}>

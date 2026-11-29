@@ -364,7 +364,7 @@ export default function UsersPage() {
 
     const filtered = tab === 'all' ? users : tab === 'student' ? users.filter(u => u.role === 'STUDENT') :
         tab === 'faculty' ? users.filter(u => ['FACULTY', 'HOD'].includes(u.role)) :
-            users.filter(u => ['EXAM_CELL', 'TPO'].includes(u.role));
+            users.filter(u => ['EXAM_CELL', 'TPO', 'FEE_ADMIN', 'LIBRARY_ADMIN'].includes(u.role));
 
     const roleColors: Record<string, string> = {
         ADMIN: 'bg-blue-100 text-blue-700 dark:bg-blue-900/30 dark:text-blue-400',
@@ -373,6 +373,8 @@ export default function UsersPage() {
         STUDENT: 'bg-green-100 text-green-700 dark:bg-green-900/30 dark:text-green-400',
         EXAM_CELL: 'bg-red-100 text-red-700 dark:bg-red-900/30 dark:text-red-400',
         TPO: 'bg-cyan-100 text-cyan-700 dark:bg-cyan-900/30 dark:text-cyan-400',
+        FEE_ADMIN: 'bg-indigo-100 text-indigo-700 dark:bg-indigo-900/30 dark:text-indigo-400',
+        LIBRARY_ADMIN: 'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-400',
     };
 
     return (
@@ -391,7 +393,7 @@ export default function UsersPage() {
                     </Button>
                     <Button onClick={() => { closeAllForms(); setShowStudentForm(true); }} variant="gradient" size="sm"><Plus className="w-4 h-4" /> Student</Button>
                     <Button onClick={() => { closeAllForms(); setShowFacultyForm(true); }} variant="outline" size="sm"><Plus className="w-4 h-4" /> Faculty</Button>
-                    <Button onClick={() => { closeAllForms(); setShowStaffForm(true); }} variant="outline" size="sm"><ShieldCheck className="w-4 h-4" /> Exam Cell / TPO</Button>
+                    <Button onClick={() => { closeAllForms(); setShowStaffForm(true); }} variant="outline" size="sm"><ShieldCheck className="w-4 h-4" /> Admin Staff</Button>
                 </div>
             </div>
 
@@ -399,7 +401,7 @@ export default function UsersPage() {
             <div className="flex gap-2">
                 {(['all', 'student', 'faculty', 'staff'] as const).map(t => (
                     <button key={t} onClick={() => setTab(t)} className={`px-4 py-2 rounded-xl text-sm font-medium transition-all ${tab === t ? 'bg-[hsl(var(--primary))] text-[hsl(var(--primary-foreground))]' : 'bg-[hsl(var(--secondary))]'}`}>
-                        {t === 'staff' ? 'Exam Cell / TPO' : t.charAt(0).toUpperCase() + t.slice(1)}
+                        {t === 'staff' ? 'Admin Staff (Fee / Library / Exam / TPO)' : t.charAt(0).toUpperCase() + t.slice(1)}
                     </button>
                 ))}
             </div>
@@ -817,19 +819,19 @@ export default function UsersPage() {
                 </motion.div>
             )}
 
-            {/* Create Staff (Exam Cell / TPO) Form */}
+            {/* Create Staff (Exam Cell / TPO / Fee Admin / Library Admin) Form */}
             {showStaffForm && (
                 <motion.div initial={{ opacity: 0, y: -10 }} animate={{ opacity: 1, y: 0 }}>
                     <Card>
                         <CardHeader className="flex flex-row items-center justify-between pb-2">
-                            <CardTitle className="flex items-center gap-2"><ShieldCheck className="w-5 h-5 text-red-500" /> Register Exam Cell / TPO Staff</CardTitle>
+                            <CardTitle className="flex items-center gap-2"><ShieldCheck className="w-5 h-5 text-red-500" /> Register Administrative Staff</CardTitle>
                             <Button variant="ghost" size="icon" onClick={() => setShowStaffForm(false)}><X className="w-4 h-4" /></Button>
                         </CardHeader>
                         <CardContent>
                             {error && <div className="text-red-500 text-sm mb-3 bg-red-50 dark:bg-red-950/30 p-3 rounded-xl">{error}</div>}
                             <div className="bg-amber-50 dark:bg-amber-950/20 p-3 rounded-xl text-sm text-amber-700 dark:text-amber-400 mb-4">
-                                <p>Staff users (Exam Cell / TPO) do <strong>not</strong> need Department, Section, or Employee ID. They only need Name, Email, and Role.</p>
-                                <p className="mt-1">Default password: <strong>staff@{'{emailPrefix}'}</strong> (e.g., for exam@vignan.edu → staff@exam)</p>
+                                <p>Staff users (Fee Admin / Library Admin / Exam Cell / TPO) do <strong>not</strong> need Department, Section, or Employee ID. They only need Name, Email, and Role.</p>
+                                <p className="mt-1">Default password: <strong>staff@{'{emailPrefix}'}</strong> (e.g., for accounts2@vignan.edu → staff@accounts2)</p>
                             </div>
                             <form onSubmit={createStaff} className="grid sm:grid-cols-3 gap-4">
                                 <div className="space-y-1"><Label>Name</Label><Input value={form.name || ''} onChange={e => setForm({ ...form, name: e.target.value })} required /></div>
@@ -837,7 +839,9 @@ export default function UsersPage() {
                                 <div className="space-y-1"><Label>Phone</Label><Input value={form.phone || ''} onChange={e => setForm({ ...form, phone: e.target.value })} /></div>
                                 <div className="space-y-1">
                                     <Label>Role</Label>
-                                    <select value={form.role || 'EXAM_CELL'} onChange={e => setForm({ ...form, role: e.target.value })} required className="flex h-10 w-full rounded-xl border border-[hsl(var(--input))] bg-transparent px-4 py-2 text-sm">
+                                    <select value={form.role || 'FEE_ADMIN'} onChange={e => setForm({ ...form, role: e.target.value })} required className="flex h-10 w-full rounded-xl border border-[hsl(var(--input))] bg-transparent px-4 py-2 text-sm">
+                                        <option value="FEE_ADMIN">Fee Admin (Accounts & Dues)</option>
+                                        <option value="LIBRARY_ADMIN">Library Admin (Circulation)</option>
                                         <option value="EXAM_CELL">Exam Cell</option>
                                         <option value="TPO">TPO (Placements)</option>
                                     </select>

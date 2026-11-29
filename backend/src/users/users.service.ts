@@ -322,31 +322,32 @@ export class UsersService {
     };
   }
 
-  // ── Create Staff (Exam Cell / TPO) ──
+  // ── Create Staff (Exam Cell / TPO / Fee Admin / Library Admin) ──
   async createStaff(dto: {
     name: string;
     email: string;
     phone?: string;
-    role: 'EXAM_CELL' | 'TPO';
+    role: 'EXAM_CELL' | 'TPO' | 'FEE_ADMIN' | 'LIBRARY_ADMIN';
     password?: string;
   }) {
+    const normalizedEmail = dto.email.trim().toLowerCase();
     const existing = await this.prisma.user.findUnique({
-      where: { email: dto.email },
+      where: { email: normalizedEmail },
     });
     if (existing) throw new ConflictException('Email already registered');
 
-    const allowedRoles: string[] = ['EXAM_CELL', 'TPO'];
+    const allowedRoles: string[] = ['EXAM_CELL', 'TPO', 'FEE_ADMIN', 'LIBRARY_ADMIN'];
     if (!allowedRoles.includes(dto.role)) {
-      throw new BadRequestException('Role must be EXAM_CELL or TPO');
+      throw new BadRequestException('Role must be EXAM_CELL, TPO, FEE_ADMIN, or LIBRARY_ADMIN');
     }
 
-    const password = dto.password || `staff@${dto.email.split('@')[0]}`;
+    const password = dto.password || `staff@${normalizedEmail.split('@')[0]}`;
     const passwordHash = await this.authService.hashPassword(password);
 
     const result = await this.prisma.user.create({
       data: {
         name: dto.name,
-        email: dto.email,
+        email: normalizedEmail,
         phone: dto.phone,
         passwordHash,
         role: dto.role as UserRole,

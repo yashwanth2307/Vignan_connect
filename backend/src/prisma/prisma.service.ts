@@ -8,9 +8,177 @@ export class PrismaService
 {
   async onModuleInit() {
     await this.$connect();
+    await this.ensureV2Tables();
   }
 
   async onModuleDestroy() {
     await this.$disconnect();
+  }
+
+  private async ensureV2Tables() {
+    const ddlStatements = [
+      `ALTER TYPE "UserRole" ADD VALUE IF NOT EXISTS 'FEE_ADMIN';`,
+      `ALTER TYPE "UserRole" ADD VALUE IF NOT EXISTS 'LIBRARY_ADMIN';`,
+      `CREATE TABLE IF NOT EXISTS "fee_structures" (
+        "id" TEXT NOT NULL,
+        "name" TEXT NOT NULL,
+        "departmentId" TEXT,
+        "academicYear" TEXT NOT NULL,
+        "totalAmount" DOUBLE PRECISION NOT NULL,
+        "category" TEXT NOT NULL DEFAULT 'TUITION',
+        "isActive" BOOLEAN NOT NULL DEFAULT true,
+        "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        "updatedAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        CONSTRAINT "fee_structures_pkey" PRIMARY KEY ("id")
+      );`,
+      `CREATE TABLE IF NOT EXISTS "fee_installments" (
+        "id" TEXT NOT NULL,
+        "feeStructureId" TEXT NOT NULL,
+        "installmentNumber" INTEGER NOT NULL,
+        "dueDate" TIMESTAMP(3) NOT NULL,
+        "amount" DOUBLE PRECISION NOT NULL,
+        "lateFinePerDay" DOUBLE PRECISION NOT NULL DEFAULT 0.0,
+        CONSTRAINT "fee_installments_pkey" PRIMARY KEY ("id")
+      );`,
+      `CREATE TABLE IF NOT EXISTS "fee_payments" (
+        "id" TEXT NOT NULL,
+        "studentId" TEXT NOT NULL,
+        "feeStructureId" TEXT,
+        "amountPaid" DOUBLE PRECISION NOT NULL,
+        "paymentMode" TEXT NOT NULL DEFAULT 'ONLINE',
+        "transactionRef" TEXT NOT NULL,
+        "gatewayOrderId" TEXT,
+        "gatewayPaymentId" TEXT,
+        "status" TEXT NOT NULL DEFAULT 'SUCCESS',
+        "receiptNumber" TEXT NOT NULL,
+        "paidAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        CONSTRAINT "fee_payments_pkey" PRIMARY KEY ("id")
+      );`,
+      `CREATE UNIQUE INDEX IF NOT EXISTS "fee_payments_transactionRef_key" ON "fee_payments"("transactionRef");`,
+      `CREATE UNIQUE INDEX IF NOT EXISTS "fee_payments_receiptNumber_key" ON "fee_payments"("receiptNumber");`,
+      `CREATE TABLE IF NOT EXISTS "fee_dues" (
+        "id" TEXT NOT NULL,
+        "studentId" TEXT NOT NULL,
+        "academicYear" TEXT NOT NULL,
+        "totalFee" DOUBLE PRECISION NOT NULL,
+        "amountPaid" DOUBLE PRECISION NOT NULL DEFAULT 0.0,
+        "balanceDue" DOUBLE PRECISION NOT NULL,
+        "status" TEXT NOT NULL DEFAULT 'DUE',
+        "updatedAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        CONSTRAINT "fee_dues_pkey" PRIMARY KEY ("id")
+      );`,
+      `CREATE UNIQUE INDEX IF NOT EXISTS "fee_dues_studentId_academicYear_key" ON "fee_dues"("studentId", "academicYear");`,
+      `CREATE TABLE IF NOT EXISTS "books" (
+        "id" TEXT NOT NULL,
+        "isbn" TEXT,
+        "title" TEXT NOT NULL,
+        "author" TEXT NOT NULL,
+        "publisher" TEXT,
+        "edition" TEXT,
+        "publicationYear" INTEGER,
+        "departmentId" TEXT,
+        "category" TEXT NOT NULL DEFAULT 'General',
+        "shelfLocation" TEXT,
+        "totalCopies" INTEGER NOT NULL DEFAULT 1,
+        "availableCopies" INTEGER NOT NULL DEFAULT 1,
+        "coverUrl" TEXT,
+        "createdById" TEXT,
+        "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        "updatedAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        CONSTRAINT "books_pkey" PRIMARY KEY ("id")
+      );`,
+      `CREATE TABLE IF NOT EXISTS "book_copies" (
+        "id" TEXT NOT NULL,
+        "bookId" TEXT NOT NULL,
+        "accessionNumber" TEXT NOT NULL,
+        "barcode" TEXT NOT NULL,
+        "status" TEXT NOT NULL DEFAULT 'AVAILABLE',
+        "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        CONSTRAINT "book_copies_pkey" PRIMARY KEY ("id")
+      );`,
+      `CREATE UNIQUE INDEX IF NOT EXISTS "book_copies_accessionNumber_key" ON "book_copies"("accessionNumber");`,
+      `CREATE UNIQUE INDEX IF NOT EXISTS "book_copies_barcode_key" ON "book_copies"("barcode");`,
+      `CREATE TABLE IF NOT EXISTS "book_borrows" (
+        "id" TEXT NOT NULL,
+        "bookCopyId" TEXT NOT NULL,
+        "userId" TEXT NOT NULL,
+        "rollOrEmpNo" TEXT NOT NULL,
+        "issueDate" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        "dueDate" TIMESTAMP(3) NOT NULL,
+        "returnDate" TIMESTAMP(3),
+        "status" TEXT NOT NULL DEFAULT 'BORROWED',
+        "fineAmount" DOUBLE PRECISION NOT NULL DEFAULT 0.0,
+        "finePaid" BOOLEAN NOT NULL DEFAULT false,
+        "issuedById" TEXT,
+        "receivedById" TEXT,
+        "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        CONSTRAINT "book_borrows_pkey" PRIMARY KEY ("id")
+      );`,
+      `CREATE TABLE IF NOT EXISTS "book_reservations" (
+        "id" TEXT NOT NULL,
+        "bookId" TEXT NOT NULL,
+        "userId" TEXT NOT NULL,
+        "reservationDate" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        "expiryDate" TIMESTAMP(3) NOT NULL,
+        "status" TEXT NOT NULL DEFAULT 'WAITING',
+        "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        CONSTRAINT "book_reservations_pkey" PRIMARY KEY ("id")
+      );`,
+      `CREATE TABLE IF NOT EXISTS "bus_routes" (
+        "id" TEXT NOT NULL,
+        "routeNumber" TEXT NOT NULL,
+        "routeName" TEXT NOT NULL,
+        "startingPoint" TEXT NOT NULL,
+        "destination" TEXT NOT NULL,
+        "driverName" TEXT,
+        "driverPhone" TEXT,
+        "vehicleNumber" TEXT NOT NULL,
+        "totalCapacity" INTEGER NOT NULL DEFAULT 50,
+        "occupiedSeats" INTEGER NOT NULL DEFAULT 0,
+        "isActive" BOOLEAN NOT NULL DEFAULT true,
+        "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        CONSTRAINT "bus_routes_pkey" PRIMARY KEY ("id")
+      );`,
+      `CREATE UNIQUE INDEX IF NOT EXISTS "bus_routes_routeNumber_key" ON "bus_routes"("routeNumber");`,
+      `CREATE TABLE IF NOT EXISTS "bus_stops" (
+        "id" TEXT NOT NULL,
+        "busRouteId" TEXT NOT NULL,
+        "stopName" TEXT NOT NULL,
+        "arrivalTime" TEXT NOT NULL,
+        "pickupFee" DOUBLE PRECISION NOT NULL DEFAULT 0.0,
+        "stopOrder" INTEGER NOT NULL,
+        CONSTRAINT "bus_stops_pkey" PRIMARY KEY ("id")
+      );`,
+      `CREATE TABLE IF NOT EXISTS "bus_passes" (
+        "id" TEXT NOT NULL,
+        "passNumber" TEXT NOT NULL,
+        "studentId" TEXT NOT NULL,
+        "busRouteId" TEXT NOT NULL,
+        "busStopId" TEXT NOT NULL,
+        "paymentId" TEXT NOT NULL,
+        "academicYear" TEXT NOT NULL,
+        "validFrom" TIMESTAMP(3) NOT NULL,
+        "validUntil" TIMESTAMP(3) NOT NULL,
+        "status" TEXT NOT NULL DEFAULT 'ACTIVE',
+        "issuedAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        "updatedAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        CONSTRAINT "bus_passes_pkey" PRIMARY KEY ("id")
+      );`,
+      `CREATE UNIQUE INDEX IF NOT EXISTS "bus_passes_passNumber_key" ON "bus_passes"("passNumber");`,
+      `CREATE UNIQUE INDEX IF NOT EXISTS "bus_passes_studentId_key" ON "bus_passes"("studentId");`,
+      `CREATE UNIQUE INDEX IF NOT EXISTS "bus_passes_paymentId_key" ON "bus_passes"("paymentId");`,
+    ];
+
+    for (const sql of ddlStatements) {
+      try {
+        await this.$executeRawUnsafe(sql);
+      } catch (e: any) {
+        // Ignore non-fatal notices (e.g. if enum value already exists)
+        if (!e?.message?.includes('already exists')) {
+          console.warn('Schema bootstrap notice:', e?.message || e);
+        }
+      }
+    }
   }
 }

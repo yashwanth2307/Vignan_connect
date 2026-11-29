@@ -27,7 +27,18 @@ export default function LibraryAdminDashboard() {
     const [stats, setStats] = useState<any>(null);
     const [borrows, setBorrows] = useState<any[]>([]);
     const [books, setBooks] = useState<any[]>([]);
+    const [staffList, setStaffList] = useState<any[]>([]);
     const [loading, setLoading] = useState(true);
+
+    // Modal state for adding library staff account
+    const [showStaffModal, setShowStaffModal] = useState(false);
+    const [staffForm, setStaffForm] = useState({
+        name: '',
+        email: '',
+        phone: '',
+        password: '',
+    });
+    const [submittingStaff, setSubmittingStaff] = useState(false);
 
     const [searchBorrows, setSearchBorrows] = useState('');
     const [statusFilter, setStatusFilter] = useState('');
@@ -59,19 +70,43 @@ export default function LibraryAdminDashboard() {
     const loadData = async () => {
         try {
             setLoading(true);
-            const [statsRes, borrowsRes, booksRes] = await Promise.all([
+            const [statsRes, borrowsRes, booksRes, staffRes] = await Promise.all([
                 api.get<any>('/library/admin/stats').catch(() => null),
                 api.get<any[]>('/library/admin/borrows').catch(() => []),
                 api.get<any[]>('/library/books').catch(() => []),
+                api.get<any[]>('/users?role=LIBRARY_ADMIN').catch(() => []),
             ]);
 
             setStats(statsRes);
             setBorrows(borrowsRes || []);
             setBooks(booksRes || []);
+            setStaffList(staffRes || []);
         } catch (err) {
             console.error('Failed to load library data:', err);
         } finally {
             setLoading(false);
+        }
+    };
+
+    const handleCreateStaff = async (e: React.FormEvent) => {
+        e.preventDefault();
+        try {
+            setSubmittingStaff(true);
+            await api.post('/users/staff', {
+                name: staffForm.name,
+                email: staffForm.email,
+                phone: staffForm.phone || undefined,
+                role: 'LIBRARY_ADMIN',
+                password: staffForm.password || undefined,
+            });
+            setShowStaffModal(false);
+            setStaffForm({ name: '', email: '', phone: '', password: '' });
+            await loadData();
+            alert('New Library Staff account created successfully!');
+        } catch (err: any) {
+            alert(err.message || 'Failed to create Library Staff account');
+        } finally {
+            setSubmittingStaff(false);
         }
     };
 
@@ -181,7 +216,7 @@ export default function LibraryAdminDashboard() {
                         Official circulation management, barcode accessioning, checkout, return processing, and overdue tracking.
                     </p>
                 </div>
-                <div className="flex items-center gap-2">
+                <div className="flex items-center gap-2 flex-wrap">
                     <Button onClick={() => setShowIssueModal(true)} className="gap-2 bg-blue-600 hover:bg-blue-700">
                         <BookmarkCheck className="w-4 h-4" />
                         Issue Book Copy
@@ -189,6 +224,10 @@ export default function LibraryAdminDashboard() {
                     <Button onClick={() => setShowAddBookModal(true)} variant="outline" className="gap-2">
                         <Plus className="w-4 h-4" />
                         Add Title & Barcodes
+                    </Button>
+                    <Button onClick={() => setShowStaffModal(true)} variant="outline" className="gap-2 border-emerald-300 text-emerald-700 dark:text-emerald-300">
+                        <Users className="w-4 h-4" />
+                        Add Library Staff
                     </Button>
                 </div>
             </div>
@@ -274,6 +313,10 @@ export default function LibraryAdminDashboard() {
                     <TabsTrigger value="inventory" className="gap-2">
                         <BookOpen className="w-4 h-4" />
                         Book Inventory & Accessions ({books.length})
+                    </TabsTrigger>
+                    <TabsTrigger value="staff" className="gap-2">
+                        <Users className="w-4 h-4" />
+                        Library Staff Accounts ({staffList.length})
                     </TabsTrigger>
                 </TabsList>
 
@@ -487,7 +530,141 @@ export default function LibraryAdminDashboard() {
                         </CardContent>
                     </Card>
                 </TabsContent>
+
+                {/* TAB 3: Library Staff Accounts */}
+                <TabsContent value="staff" className="space-y-4">
+                    <Card>
+                        <CardHeader className="pb-3 flex flex-row justify-between items-center">
+                            <div>
+                                <CardTitle className="text-lg font-bold">Library Administration Team</CardTitle>
+                                <p className="text-xs text-[hsl(var(--muted-foreground))]">
+                                    Create separate credentials for librarians and circulation desk assistants.
+                                </p>
+                            </div>
+                            <Button size="sm" onClick={() => setShowStaffModal(true)} className="gap-1.5 bg-emerald-600 hover:bg-emerald-700">
+                                <Plus className="w-4 h-4" />
+                                Add Library Staff
+                            </Button>
+                        </CardHeader>
+                        <CardContent>
+                            <div className="overflow-x-auto rounded-lg border border-[hsl(var(--border))]">
+                                <table className="w-full text-sm text-left">
+                                    <thead className="bg-[hsl(var(--muted))] text-[hsl(var(--muted-foreground))] text-xs uppercase font-medium">
+                                        <tr>
+                                            <th className="px-4 py-3">Staff Name</th>
+                                            <th className="px-4 py-3">Email</th>
+                                            <th className="px-4 py-3">Phone</th>
+                                            <th className="px-4 py-3 text-center">Role</th>
+                                            <th className="px-4 py-3 text-center">Status</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody className="divide-y divide-[hsl(var(--border))]">
+                                        {staffList.length === 0 ? (
+                                            <tr>
+                                                <td colSpan={5} className="text-center py-8 text-[hsl(var(--muted-foreground))]">
+                                                    No additional library staff accounts created yet.
+                                                </td>
+                                            </tr>
+                                        ) : (
+                                            staffList.map((st) => (
+                                                <tr key={st.id} className="hover:bg-[hsl(var(--muted)/0.5)]">
+                                                    <td className="px-4 py-3 font-semibold text-gray-900 dark:text-gray-100">
+                                                        {st.name}
+                                                    </td>
+                                                    <td className="px-4 py-3 font-mono text-xs text-emerald-600">
+                                                        {st.email}
+                                                    </td>
+                                                    <td className="px-4 py-3 text-xs font-mono">
+                                                        {st.phone || 'N/A'}
+                                                    </td>
+                                                    <td className="px-4 py-3 text-center">
+                                                        <Badge variant="outline" className="font-mono text-[10px]">
+                                                            {st.role}
+                                                        </Badge>
+                                                    </td>
+                                                    <td className="px-4 py-3 text-center">
+                                                        <Badge className={st.isActive ? 'bg-emerald-600 text-white text-[10px]' : 'bg-slate-500 text-white text-[10px]'}>
+                                                            {st.isActive ? 'ACTIVE' : 'INACTIVE'}
+                                                        </Badge>
+                                                    </td>
+                                                </tr>
+                                            ))
+                                        )}
+                                    </tbody>
+                                </table>
+                            </div>
+                        </CardContent>
+                    </Card>
+                </TabsContent>
             </Tabs>
+
+            {/* Modal: Add Library Staff Account */}
+            <Dialog open={showStaffModal} onOpenChange={setShowStaffModal}>
+                <DialogContent className="sm:max-w-[440px]">
+                    <DialogHeader>
+                        <DialogTitle className="flex items-center gap-2">
+                            <Users className="w-5 h-5 text-emerald-600" />
+                            Create Library Staff Account
+                        </DialogTitle>
+                    </DialogHeader>
+                    <form onSubmit={handleCreateStaff} className="space-y-4 pt-2">
+                        <div>
+                            <label className="text-xs font-medium text-[hsl(var(--foreground))] block mb-1">
+                                Librarian / Assistant Full Name *
+                            </label>
+                            <Input
+                                placeholder="e.g. R. Madhavi (Circulation Desk)"
+                                value={staffForm.name}
+                                onChange={(e) => setStaffForm({ ...staffForm, name: e.target.value })}
+                                required
+                            />
+                        </div>
+                        <div>
+                            <label className="text-xs font-medium text-[hsl(var(--foreground))] block mb-1">
+                                Official Email Address *
+                            </label>
+                            <Input
+                                type="email"
+                                placeholder="e.g. libdesk2@vignan.edu"
+                                value={staffForm.email}
+                                onChange={(e) => setStaffForm({ ...staffForm, email: e.target.value })}
+                                required
+                            />
+                        </div>
+                        <div>
+                            <label className="text-xs font-medium text-[hsl(var(--foreground))] block mb-1">
+                                Phone Number
+                            </label>
+                            <Input
+                                type="tel"
+                                placeholder="e.g. 9848054321"
+                                value={staffForm.phone}
+                                onChange={(e) => setStaffForm({ ...staffForm, phone: e.target.value })}
+                            />
+                        </div>
+                        <div>
+                            <label className="text-xs font-medium text-[hsl(var(--foreground))] block mb-1">
+                                Account Password *
+                            </label>
+                            <Input
+                                type="password"
+                                placeholder="Set initial password..."
+                                value={staffForm.password}
+                                onChange={(e) => setStaffForm({ ...staffForm, password: e.target.value })}
+                                required
+                            />
+                        </div>
+                        <DialogFooter className="pt-3">
+                            <Button type="button" variant="ghost" onClick={() => setShowStaffModal(false)}>
+                                Cancel
+                            </Button>
+                            <Button type="submit" disabled={submittingStaff} className="bg-emerald-600 hover:bg-emerald-700">
+                                {submittingStaff ? <Loader2 className="w-4 h-4 animate-spin" /> : 'Create Library Account'}
+                            </Button>
+                        </DialogFooter>
+                    </form>
+                </DialogContent>
+            </Dialog>
 
             {/* Modal: Issue Book */}
             <Dialog open={showIssueModal} onOpenChange={setShowIssueModal}>

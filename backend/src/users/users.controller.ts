@@ -9,6 +9,7 @@ import {
   Query,
   UseGuards,
   Req,
+  ForbiddenException,
 } from '@nestjs/common';
 import { ApiTags, ApiBearerAuth, ApiOperation } from '@nestjs/swagger';
 import { UsersService } from './users.service';
@@ -75,10 +76,10 @@ export class UsersController {
   }
 
   @Post('staff')
-  @Roles(UserRole.ADMIN)
+  @Roles(UserRole.ADMIN, UserRole.FEE_ADMIN, UserRole.LIBRARY_ADMIN)
   @ApiOperation({
     summary:
-      'Register Exam Cell or TPO staff (password defaults to staff@{emailPrefix})',
+      'Register Exam Cell, TPO, Fee Admin, or Library Admin staff',
   })
   createStaff(
     @Body()
@@ -86,17 +87,30 @@ export class UsersController {
       name: string;
       email: string;
       phone?: string;
-      role: 'EXAM_CELL' | 'TPO';
+      role: 'EXAM_CELL' | 'TPO' | 'FEE_ADMIN' | 'LIBRARY_ADMIN';
       password?: string;
     },
+    @Req() req: any,
   ) {
+    if (req.user.role === UserRole.FEE_ADMIN && dto.role !== 'FEE_ADMIN') {
+      throw new ForbiddenException('Fee Admin can only create FEE_ADMIN accounts');
+    }
+    if (req.user.role === UserRole.LIBRARY_ADMIN && dto.role !== 'LIBRARY_ADMIN') {
+      throw new ForbiddenException('Library Admin can only create LIBRARY_ADMIN accounts');
+    }
     return this.usersService.createStaff(dto);
   }
 
   @Get()
-  @Roles(UserRole.ADMIN)
-  @ApiOperation({ summary: 'List all users, optionally filter by role' })
-  findAll(@Query('role') role?: UserRole) {
+  @Roles(UserRole.ADMIN, UserRole.FEE_ADMIN, UserRole.LIBRARY_ADMIN)
+  @ApiOperation({ summary: 'List users, optionally filter by role' })
+  findAll(@Query('role') role: UserRole | undefined, @Req() req: any) {
+    if (req.user.role === UserRole.FEE_ADMIN) {
+      return this.usersService.findAll(UserRole.FEE_ADMIN);
+    }
+    if (req.user.role === UserRole.LIBRARY_ADMIN) {
+      return this.usersService.findAll(UserRole.LIBRARY_ADMIN);
+    }
     return this.usersService.findAll(role);
   }
 
