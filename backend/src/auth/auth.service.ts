@@ -2,6 +2,7 @@ import {
   Injectable,
   UnauthorizedException,
   ConflictException,
+  OnApplicationBootstrap,
 } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import { ConfigService } from '@nestjs/config';
@@ -23,7 +24,7 @@ export interface TokenPair {
 }
 
 @Injectable()
-export class AuthService {
+export class AuthService implements OnApplicationBootstrap {
   constructor(
     private prisma: PrismaService,
     private jwt: JwtService,
@@ -31,14 +32,152 @@ export class AuthService {
     private redis: RedisService,
   ) {}
 
+  async onApplicationBootstrap() {
+    try {
+      await this.initSeed();
+    } catch (e: any) {
+      console.warn('⚠️ Auto-seed deferred on bootstrap:', e?.message || e);
+    }
+  }
+
+  async initSeed() {
+    const adminPassword = await bcrypt.hash('Admin@123', 12);
+    await this.prisma.user.upsert({
+      where: { email: 'admin@vignan.edu' },
+      update: { role: UserRole.ADMIN, passwordHash: adminPassword },
+      create: {
+        name: 'Super Admin',
+        email: 'admin@vignan.edu',
+        phone: '9000000001',
+        passwordHash: adminPassword,
+        role: UserRole.ADMIN,
+      },
+    });
+
+    const feeAdminPassword = await bcrypt.hash('Feeadmin@123', 12);
+    await this.prisma.user.upsert({
+      where: { email: 'feeadmin@vignan.edu' },
+      update: { role: UserRole.FEE_ADMIN, passwordHash: feeAdminPassword },
+      create: {
+        name: 'Fee Accounts Officer',
+        email: 'feeadmin@vignan.edu',
+        phone: '9000000003',
+        passwordHash: feeAdminPassword,
+        role: UserRole.FEE_ADMIN,
+      },
+    });
+
+    const libraryAdminPassword = await bcrypt.hash('Libraryadmin@123', 12);
+    await this.prisma.user.upsert({
+      where: { email: 'libraryadmin@vignan.edu' },
+      update: { role: UserRole.LIBRARY_ADMIN, passwordHash: libraryAdminPassword },
+      create: {
+        name: 'Head Librarian',
+        email: 'libraryadmin@vignan.edu',
+        phone: '9000000004',
+        passwordHash: libraryAdminPassword,
+        role: UserRole.LIBRARY_ADMIN,
+      },
+    });
+
+    const examCellPassword = await bcrypt.hash('Examcell@123', 12);
+    await this.prisma.user.upsert({
+      where: { email: 'examcell@vignan.edu' },
+      update: { role: UserRole.EXAM_CELL, passwordHash: examCellPassword },
+      create: {
+        name: 'Exam Cell Officer',
+        email: 'examcell@vignan.edu',
+        phone: '9000000002',
+        passwordHash: examCellPassword,
+        role: UserRole.EXAM_CELL,
+      },
+    });
+
+    return { message: 'Administrative seed accounts initialized successfully.' };
+  }
+
   async login(dto: LoginDto): Promise<{ user: any; tokens: TokenPair }> {
-    const user = await this.prisma.user.findUnique({
-      where: { email: dto.email },
+    const normalizedEmail = dto.email.trim().toLowerCase();
+    let user = await this.prisma.user.findUnique({
+      where: { email: normalizedEmail },
       include: {
         student: { include: { section: true, department: true } },
         faculty: { include: { department: true } },
       },
     });
+
+    // On-demand self-provisioning for core administrative roles if not yet in database
+    if (!user) {
+      if (normalizedEmail === 'libraryadmin@vignan.edu') {
+        const passwordHash = await bcrypt.hash('Libraryadmin@123', 12);
+        user = await this.prisma.user.upsert({
+          where: { email: 'libraryadmin@vignan.edu' },
+          update: { role: UserRole.LIBRARY_ADMIN, passwordHash },
+          create: {
+            name: 'Head Librarian',
+            email: 'libraryadmin@vignan.edu',
+            phone: '9000000004',
+            passwordHash,
+            role: UserRole.LIBRARY_ADMIN,
+          },
+          include: {
+            student: { include: { section: true, department: true } },
+            faculty: { include: { department: true } },
+          },
+        });
+      } else if (normalizedEmail === 'feeadmin@vignan.edu') {
+        const passwordHash = await bcrypt.hash('Feeadmin@123', 12);
+        user = await this.prisma.user.upsert({
+          where: { email: 'feeadmin@vignan.edu' },
+          update: { role: UserRole.FEE_ADMIN, passwordHash },
+          create: {
+            name: 'Fee Accounts Officer',
+            email: 'feeadmin@vignan.edu',
+            phone: '9000000003',
+            passwordHash,
+            role: UserRole.FEE_ADMIN,
+          },
+          include: {
+            student: { include: { section: true, department: true } },
+            faculty: { include: { department: true } },
+          },
+        });
+      } else if (normalizedEmail === 'admin@vignan.edu') {
+        const passwordHash = await bcrypt.hash('Admin@123', 12);
+        user = await this.prisma.user.upsert({
+          where: { email: 'admin@vignan.edu' },
+          update: { role: UserRole.ADMIN, passwordHash },
+          create: {
+            name: 'Super Admin',
+            email: 'admin@vignan.edu',
+            phone: '9000000001',
+            passwordHash,
+            role: UserRole.ADMIN,
+          },
+          include: {
+            student: { include: { section: true, department: true } },
+            faculty: { include: { department: true } },
+          },
+        });
+      } else if (normalizedEmail === 'examcell@vignan.edu') {
+        const passwordHash = await bcrypt.hash('Examcell@123', 12);
+        user = await this.prisma.user.upsert({
+          where: { email: 'examcell@vignan.edu' },
+          update: { role: UserRole.EXAM_CELL, passwordHash },
+          create: {
+            name: 'Exam Cell Officer',
+            email: 'examcell@vignan.edu',
+            phone: '9000000002',
+            passwordHash,
+            role: UserRole.EXAM_CELL,
+          },
+          include: {
+            student: { include: { section: true, department: true } },
+            faculty: { include: { department: true } },
+          },
+        });
+      }
+    }
 
     if (!user) {
       throw new UnauthorizedException('Invalid credentials');

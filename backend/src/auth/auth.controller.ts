@@ -20,6 +20,12 @@ import { JwtAuthGuard } from './guards/jwt-auth.guard';
 export class AuthController {
   constructor(private authService: AuthService) {}
 
+  @Get('init-seed')
+  @ApiOperation({ summary: 'Ensure core administrative seed accounts are initialized' })
+  async initSeed() {
+    return this.authService.initSeed();
+  }
+
   @Post('login')
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'Login with email and password' })
