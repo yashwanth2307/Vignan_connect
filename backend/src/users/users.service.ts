@@ -34,6 +34,26 @@ export class UsersService {
     const password = dto.password || `student@${dto.rollNo}`;
     const passwordHash = await this.authService.hashPassword(password);
 
+    // Auto-resolve regulation from batchStartYear if not provided
+    let regulationId = dto.regulationId;
+    if (!regulationId && dto.batchStartYear) {
+      const batchMap = await this.prisma.regulationBatchMap.findUnique({
+        where: { batchStartYear: dto.batchStartYear },
+      });
+      if (batchMap) {
+        regulationId = batchMap.regulationId;
+      } else {
+        const fallbackReg = await this.prisma.regulation.findFirst({
+          where: { code: dto.batchStartYear >= 2022 ? 'R22' : 'R20' },
+        });
+        if (fallbackReg) regulationId = fallbackReg.id;
+      }
+    }
+    if (!regulationId) {
+      const defaultReg = await this.prisma.regulation.findFirst();
+      if (defaultReg) regulationId = defaultReg.id;
+    }
+
     const result = await this.prisma.user.create({
       data: {
         name: dto.name,
@@ -46,7 +66,7 @@ export class UsersService {
             rollNo: dto.rollNo,
             sectionId: dto.sectionId,
             departmentId: dto.departmentId,
-            regulationId: dto.regulationId,
+            regulationId: regulationId!,
             batchStartYear: dto.batchStartYear,
             batchEndYear: dto.batchEndYear,
             currentYear: dto.currentYear || 1,
@@ -473,10 +493,187 @@ export class UsersService {
         section: true,
         department: true,
         regulation: true,
+        skillProfile: true,
+        projects: { orderBy: { createdAt: 'desc' } },
+        certifications: { orderBy: { createdAt: 'desc' } },
+        experiences: { orderBy: { startDate: 'desc' } },
+        achievements: { orderBy: { createdAt: 'desc' } },
+        resumes: { orderBy: { uploadedAt: 'desc' } },
+        codeStreaks: true,
       },
     });
     if (!student) throw new NotFoundException('Student profile not found');
     return student;
+  }
+
+  // ── Student Professional Portfolio CRUD ──
+  async updateSkillProfile(userId: string, data: {
+    primarySkills?: string[];
+    secondarySkills?: string[];
+    bio?: string;
+    githubUrl?: string;
+    linkedinUrl?: string;
+    portfolioUrl?: string;
+  }) {
+    const student = await this.prisma.student.findUnique({ where: { userId } });
+    if (!student) throw new NotFoundException('Student not found');
+
+    return this.prisma.studentSkillProfile.upsert({
+      where: { studentId: student.id },
+      update: {
+        primarySkills: data.primarySkills,
+        secondarySkills: data.secondarySkills,
+        bio: data.bio,
+        githubUrl: data.githubUrl,
+        linkedinUrl: data.linkedinUrl,
+        portfolioUrl: data.portfolioUrl,
+      },
+      create: {
+        studentId: student.id,
+        primarySkills: data.primarySkills || [],
+        secondarySkills: data.secondarySkills || [],
+        bio: data.bio,
+        githubUrl: data.githubUrl,
+        linkedinUrl: data.linkedinUrl,
+        portfolioUrl: data.portfolioUrl,
+      },
+    });
+  }
+
+  async addProject(userId: string, data: {
+    title: string;
+    description: string;
+    problemStatement?: string;
+    technologies: string[];
+    githubUrl?: string;
+    liveUrl?: string;
+    projectCategory?: string;
+    isTeamProject?: boolean;
+    teamRole?: string;
+  }) {
+    const student = await this.prisma.student.findUnique({ where: { userId } });
+    if (!student) throw new NotFoundException('Student not found');
+
+    return this.prisma.studentProject.create({
+      data: {
+        studentId: student.id,
+        title: data.title,
+        description: data.description,
+        problemStatement: data.problemStatement,
+        technologies: data.technologies || [],
+        githubUrl: data.githubUrl,
+        liveUrl: data.liveUrl,
+        projectCategory: data.projectCategory || 'ACADEMIC',
+        isTeamProject: data.isTeamProject || false,
+        teamRole: data.teamRole,
+      },
+    });
+  }
+
+  async deleteProject(userId: string, projectId: string) {
+    const student = await this.prisma.student.findUnique({ where: { userId } });
+    if (!student) throw new NotFoundException('Student not found');
+
+    return this.prisma.studentProject.deleteMany({
+      where: { id: projectId, studentId: student.id },
+    });
+  }
+
+  async addCertification(userId: string, data: {
+    title: string;
+    issuingOrg: string;
+    issueDate?: string;
+    credentialId?: string;
+    credentialUrl?: string;
+  }) {
+    const student = await this.prisma.student.findUnique({ where: { userId } });
+    if (!student) throw new NotFoundException('Student not found');
+
+    return this.prisma.studentCertification.create({
+      data: {
+        studentId: student.id,
+        title: data.title,
+        issuingOrg: data.issuingOrg,
+        issueDate: data.issueDate ? new Date(data.issueDate) : undefined,
+        credentialId: data.credentialId,
+        credentialUrl: data.credentialUrl,
+      },
+    });
+  }
+
+  async deleteCertification(userId: string, certId: string) {
+    const student = await this.prisma.student.findUnique({ where: { userId } });
+    if (!student) throw new NotFoundException('Student not found');
+
+    return this.prisma.studentCertification.deleteMany({
+      where: { id: certId, studentId: student.id },
+    });
+  }
+
+  async addExperience(userId: string, data: {
+    companyOrOrg: string;
+    roleTitle: string;
+    experienceType?: string;
+    startDate: string;
+    endDate?: string;
+    isCurrent?: boolean;
+    description?: string;
+  }) {
+    const student = await this.prisma.student.findUnique({ where: { userId } });
+    if (!student) throw new NotFoundException('Student not found');
+
+    return this.prisma.studentExperience.create({
+      data: {
+        studentId: student.id,
+        companyOrOrg: data.companyOrOrg,
+        roleTitle: data.roleTitle,
+        experienceType: data.experienceType || 'INTERNSHIP',
+        startDate: new Date(data.startDate),
+        endDate: data.endDate ? new Date(data.endDate) : undefined,
+        isCurrent: data.isCurrent || false,
+        description: data.description,
+      },
+    });
+  }
+
+  async deleteExperience(userId: string, expId: string) {
+    const student = await this.prisma.student.findUnique({ where: { userId } });
+    if (!student) throw new NotFoundException('Student not found');
+
+    return this.prisma.studentExperience.deleteMany({
+      where: { id: expId, studentId: student.id },
+    });
+  }
+
+  async addAchievement(userId: string, data: {
+    title: string;
+    category: string;
+    eventName?: string;
+    positionOrRank?: string;
+    dateAchieved?: string;
+  }) {
+    const student = await this.prisma.student.findUnique({ where: { userId } });
+    if (!student) throw new NotFoundException('Student not found');
+
+    return this.prisma.studentAchievement.create({
+      data: {
+        studentId: student.id,
+        title: data.title,
+        category: data.category || 'HACKATHON',
+        eventName: data.eventName,
+        positionOrRank: data.positionOrRank,
+        dateAchieved: data.dateAchieved ? new Date(data.dateAchieved) : undefined,
+      },
+    });
+  }
+
+  async deleteAchievement(userId: string, achId: string) {
+    const student = await this.prisma.student.findUnique({ where: { userId } });
+    if (!student) throw new NotFoundException('Student not found');
+
+    return this.prisma.studentAchievement.deleteMany({
+      where: { id: achId, studentId: student.id },
+    });
   }
 
   async deleteUser(id: string) {

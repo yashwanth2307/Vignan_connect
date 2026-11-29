@@ -88,6 +88,23 @@ export class ExamController {
     return this.service.bulkUploadMarks(body.entries);
   }
 
+  // ── Exam Cell Configuration & Controller Signature ──
+  @Get('config/active')
+  @ApiOperation({ summary: 'Get active exam cell credentials & official signatures' })
+  getActiveExamConfig() {
+    return this.service.getExamConfig();
+  }
+
+  @Post('config')
+  @Roles(UserRole.EXAM_CELL, UserRole.ADMIN)
+  @ApiOperation({ summary: 'Update Controller of Examinations signature & institution seal' })
+  updateExamConfig(@Body() body: any, @Req() req: any) {
+    return this.service.updateExamConfig({
+      ...body,
+      updatedBy: req.user.sub,
+    });
+  }
+
   // ── Hall Tickets ──
   @Post('hall-tickets/generate')
   @Roles(UserRole.EXAM_CELL, UserRole.ADMIN)
@@ -103,6 +120,12 @@ export class ExamController {
   @ApiOperation({ summary: 'Get my hall tickets (student)' })
   getMyHallTickets(@Req() req: any) {
     return this.service.getStudentHallTickets(req.user.sub);
+  }
+
+  @Get('hall-tickets/:id')
+  @ApiOperation({ summary: 'Get single hall ticket details' })
+  getHallTicketById(@Param('id') id: string) {
+    return this.service.getHallTicketById(id);
   }
 
   // ── Marks Verification ──

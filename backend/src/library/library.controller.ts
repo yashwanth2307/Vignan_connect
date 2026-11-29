@@ -29,21 +29,21 @@ export class LibraryController {
   }
 
   @Post('books')
-  @Roles(UserRole.ADMIN, UserRole.HOD)
+  @Roles(UserRole.ADMIN, UserRole.HOD, UserRole.LIBRARY_ADMIN)
   @ApiOperation({ summary: 'Add book to catalog and generate copies' })
   addBook(@Body() body: any, @Req() req: any) {
     return this.service.addBook(req.user.sub, body);
   }
 
   @Post('borrow')
-  @Roles(UserRole.ADMIN, UserRole.HOD)
+  @Roles(UserRole.ADMIN, UserRole.HOD, UserRole.LIBRARY_ADMIN)
   @ApiOperation({ summary: 'Issue book copy to student or faculty' })
   borrowBook(@Body() body: any, @Req() req: any) {
     return this.service.borrowBook(req.user.sub, body);
   }
 
   @Post('return/:borrowId')
-  @Roles(UserRole.ADMIN, UserRole.HOD)
+  @Roles(UserRole.ADMIN, UserRole.HOD, UserRole.LIBRARY_ADMIN)
   @ApiOperation({ summary: 'Return borrowed book copy and calculate fine' })
   returnBook(@Param('borrowId') borrowId: string, @Req() req: any) {
     return this.service.returnBook(req.user.sub, borrowId);
@@ -56,9 +56,16 @@ export class LibraryController {
   }
 
   @Get('admin/stats')
-  @Roles(UserRole.ADMIN, UserRole.HOD)
+  @Roles(UserRole.ADMIN, UserRole.HOD, UserRole.LIBRARY_ADMIN)
   @ApiOperation({ summary: 'Get library collection and circulation statistics' })
   getStats() {
     return this.service.getAdminStats();
+  }
+
+  @Get('admin/borrows')
+  @Roles(UserRole.ADMIN, UserRole.HOD, UserRole.LIBRARY_ADMIN)
+  @ApiOperation({ summary: 'Get all active and past circulation borrow records' })
+  getAllBorrows(@Query() query: { status?: string; search?: string }) {
+    return this.service.getAllBorrows(query);
   }
 }

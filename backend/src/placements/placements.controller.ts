@@ -57,6 +57,14 @@ export class PlacementsController {
     return this.service.findDriveById(id);
   }
 
+  @Get('drives/:id/eligibility')
+  @UseGuards(RolesGuard)
+  @Roles('STUDENT', 'TPO', 'ADMIN')
+  @ApiOperation({ summary: 'Calculate student eligibility against placement drive criteria' })
+  async checkEligibility(@Param('id') id: string, @Req() req: any) {
+    return this.service.checkEligibility(id, req.user.sub);
+  }
+
   @Patch('drives/:id/toggle')
   @UseGuards(RolesGuard)
   @Roles('ADMIN', 'TPO')

@@ -170,4 +170,196 @@ export class FacultyMgmtService {
       },
     });
   }
+
+  // ── 4. Faculty Student Talent Discovery Engine ──
+  async searchStudentTalent(
+    facultyUserId: string,
+    filters: {
+      departmentId?: string;
+      regulationId?: string;
+      sectionId?: string;
+      semester?: number;
+      skill?: string;
+      search?: string;
+    },
+  ) {
+    const faculty = await this.prisma.faculty.findUnique({
+      where: { userId: facultyUserId },
+      include: { department: true },
+    });
+
+    const where: any = {};
+
+    // Scope to faculty's department by default
+    if (filters.departmentId) {
+      where.departmentId = filters.departmentId;
+    } else if (faculty) {
+      where.departmentId = faculty.departmentId;
+    }
+
+    if (filters.sectionId) where.sectionId = filters.sectionId;
+    if (filters.regulationId) where.regulationId = filters.regulationId;
+    if (filters.semester) where.currentSemester = Number(filters.semester);
+
+    const students = await this.prisma.student.findMany({
+      where,
+      include: {
+        user: { select: { id: true, name: true, email: true, phone: true } },
+        department: true,
+        section: true,
+        regulation: true,
+        skillProfile: true,
+        projects: { orderBy: { createdAt: 'desc' } },
+        certifications: { orderBy: { createdAt: 'desc' } },
+        achievements: { orderBy: { createdAt: 'desc' } },
+        experiences: { orderBy: { startDate: 'desc' } },
+        talentShortlists: faculty ? { where: { facultyId: faculty.id } } : false,
+      },
+      take: 100,
+    });
+
+    let results = students.map((s) => {
+      const allSkills = [
+        ...(s.skillProfile?.primarySkills || []),
+        ...(s.skillProfile?.secondarySkills || []),
+      ];
+
+      return {
+        id: s.id,
+        name: s.user.name,
+        email: s.user.email,
+        phone: s.user.phone,
+        rollNo: s.rollNo,
+        department: s.department.code,
+        section: s.section.name,
+        semester: s.currentSemester,
+        year: s.currentYear,
+        regulation: s.regulation?.code || 'R22',
+        headline: s.skillProfile?.bio || `${s.department.code} Student Developer`,
+        skills: allSkills,
+        projectsCount: s.projects.length,
+        projects: s.projects.map((p) => ({
+          id: p.id,
+          title: p.title,
+          description: p.description,
+          technologies: p.technologies,
+          githubUrl: p.githubUrl,
+          liveUrl: p.liveUrl,
+          category: p.projectCategory,
+        })),
+        certificationsCount: s.certifications.length,
+        certifications: s.certifications.map((c) => ({
+          id: c.id,
+          title: c.title,
+          issuingOrg: c.issuingOrg,
+          credentialId: c.credentialId,
+        })),
+        achievementsCount: s.achievements.length,
+        achievements: s.achievements.map((a) => ({
+          id: a.id,
+          title: a.title,
+          category: a.category,
+          eventName: a.eventName,
+          positionOrRank: a.positionOrRank,
+        })),
+        githubUrl: s.skillProfile?.githubUrl,
+        linkedinUrl: s.skillProfile?.linkedinUrl,
+        portfolioUrl: s.skillProfile?.portfolioUrl,
+        isShortlisted: (s as any).talentShortlists?.length > 0,
+      };
+    });
+
+    // Client-side filtering by skill or search keyword
+    if (filters.skill) {
+      const sk = filters.skill.toLowerCase();
+      results = results.filter((s) =>
+        s.skills.some((skill) => skill.toLowerCase().includes(sk)),
+      );
+    }
+
+    if (filters.search) {
+      const term = filters.search.toLowerCase();
+      results = results.filter(
+        (s) =>
+          s.name.toLowerCase().includes(term) ||
+          s.rollNo.toLowerCase().includes(term) ||
+          s.skills.some((skill) => skill.toLowerCase().includes(term)) ||
+          s.projects.some((p) => p.title.toLowerCase().includes(term) || p.technologies.some((t) => t.toLowerCase().includes(term))),
+      );
+    }
+
+    return results;
+  }
+
+  async shortlistStudent(
+    facultyUserId: string,
+    data: { studentId: string; purpose: string; notes?: string },
+  ) {
+    const faculty = await this.prisma.faculty.findUnique({
+      where: { userId: facultyUserId },
+    });
+    if (!faculty) throw new NotFoundException('Faculty not found');
+
+    const shortlist = await this.prisma.talentShortlist.upsert({
+      where: {
+        facultyId_studentId_purpose: {
+          facultyId: faculty.id,
+          studentId: data.studentId,
+          purpose: data.purpose,
+        },
+      },
+      create: {
+        facultyId: faculty.id,
+        studentId: data.studentId,
+        purpose: data.purpose,
+        notes: data.notes,
+        notified: true,
+      },
+      update: {
+        notes: data.notes,
+        notified: true,
+      },
+      include: { student: { include: { user: true } } },
+    });
+
+    return {
+      success: true,
+      message: `Successfully shortlisted ${shortlist.student.user.name} for ${data.purpose}`,
+      shortlist,
+    };
+  }
+
+  async getShortlists(facultyUserId: string) {
+    const faculty = await this.prisma.faculty.findUnique({
+      where: { userId: facultyUserId },
+    });
+    if (!faculty) return [];
+
+    return this.prisma.talentShortlist.findMany({
+      where: { facultyId: faculty.id },
+      include: {
+        student: {
+          include: {
+            user: { select: { name: true, email: true } },
+            department: true,
+            section: true,
+            skillProfile: true,
+            projects: true,
+          },
+        },
+      },
+      orderBy: { createdAt: 'desc' },
+    });
+  }
+
+  async removeShortlist(facultyUserId: string, id: string) {
+    const faculty = await this.prisma.faculty.findUnique({
+      where: { userId: facultyUserId },
+    });
+    if (!faculty) throw new NotFoundException('Faculty not found');
+
+    return this.prisma.talentShortlist.deleteMany({
+      where: { id, facultyId: faculty.id },
+    });
+  }
 }

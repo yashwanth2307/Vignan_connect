@@ -27,4 +27,18 @@ export class AiAssistantController {
   ) {
     return this.service.processQuery(req.user.sub, req.user.role, body.message, ip);
   }
+
+  @Post('profile-review')
+  @ApiOperation({ summary: 'AI Student Profile Review, skill-gap analysis, and placement matching' })
+  reviewProfile(@Req() req: any) {
+    return this.service.reviewStudentProfile(req.user.sub);
+  }
+
+  @Post('talent-search')
+  @ApiOperation({ summary: 'AI Faculty Talent Search across student skills, projects, and achievements' })
+  searchTalent(
+    @Body() body: { query: string; departmentId?: string },
+  ) {
+    return this.service.searchTalentAi(body.query || '', body.departmentId);
+  }
 }

@@ -95,13 +95,21 @@ export default function LandingPage() {
               <span className="text-xs text-[hsl(var(--muted-foreground))] block -mt-1 leading-tight">Vignan Deshmukhi</span>
             </div>
           </div>
-          <Link href="/login">
-            <motion.div whileHover={{ scale: 1.05 }} whileTap={{ scale: 0.95 }}>
-                <Button variant="gradient" size="sm">
-                  Staff / Student Login <ArrowRight className="w-4 h-4" />
-                </Button>
-            </motion.div>
-          </Link>
+          <div className="flex items-center gap-4 sm:gap-6">
+            <Link href="/admissions" className="text-xs sm:text-sm font-semibold text-blue-600 hover:text-blue-700 transition">
+              Admissions 2026-27
+            </Link>
+            <Link href="/achievements" className="text-xs sm:text-sm font-medium text-gray-700 dark:text-gray-300 hover:text-blue-600 transition hidden sm:inline-block">
+              Achievements & Research
+            </Link>
+            <Link href="/login">
+              <motion.div whileHover={{ scale: 1.05 }} whileTap={{ scale: 0.95 }}>
+                  <Button variant="gradient" size="sm">
+                    Staff / Student Login <ArrowRight className="w-4 h-4" />
+                  </Button>
+              </motion.div>
+            </Link>
+          </div>
         </div>
       </motion.nav>
 
@@ -155,6 +163,13 @@ export default function LandingPage() {
                       <Button variant="gradient" size="lg" className="text-lg px-8 py-6 shadow-2xl shadow-blue-500/25 relative overflow-hidden group">
                         <span className="relative z-10 flex items-center">V-Connect Portal <ArrowRight className="w-5 h-5 ml-2 group-hover:translate-x-1 transition-transform" /></span>
                         <div className="absolute inset-0 block bg-gradient-to-r from-indigo-500 to-purple-600 opacity-0 group-hover:opacity-100 transition-opacity" />
+                      </Button>
+                  </motion.div>
+                </Link>
+                <Link href="/admissions">
+                  <motion.div whileHover={{ scale: 1.05 }} whileTap={{ scale: 0.95 }}>
+                      <Button variant="outline" size="lg" className="text-lg px-8 py-6 bg-white/10 text-white border-white/20 hover:bg-white/20 backdrop-blur-md">
+                        Admissions 2026-27 <Sparkles className="w-5 h-5 ml-2 text-yellow-300" />
                       </Button>
                   </motion.div>
                 </Link>

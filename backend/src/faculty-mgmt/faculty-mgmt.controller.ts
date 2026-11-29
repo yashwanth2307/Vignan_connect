@@ -60,4 +60,49 @@ export class FacultyMgmtController {
   submitAppraisal(@Body() body: any, @Req() req: any) {
     return this.service.submitAppraisal(req.user.sub, body);
   }
+
+  // ── Student Talent Discovery ──
+  @Get('talent/search')
+  @Roles(UserRole.FACULTY, UserRole.HOD, UserRole.ADMIN)
+  @ApiOperation({ summary: 'Search and filter student talent by skills, projects, section, and regulation' })
+  searchTalent(
+    @Req() req: any,
+    @Body() body: any,
+  ) {
+    return this.service.searchStudentTalent(req.user.sub, body || {});
+  }
+
+  @Post('talent/search')
+  @Roles(UserRole.FACULTY, UserRole.HOD, UserRole.ADMIN)
+  @ApiOperation({ summary: 'Search and filter student talent by skills, projects, section, and regulation (POST variant)' })
+  searchTalentPost(
+    @Req() req: any,
+    @Body() body: any,
+  ) {
+    return this.service.searchStudentTalent(req.user.sub, body || {});
+  }
+
+  @Post('talent/shortlist')
+  @Roles(UserRole.FACULTY, UserRole.HOD, UserRole.ADMIN)
+  @ApiOperation({ summary: 'Shortlist a student for hackathon, research, or internship nomination' })
+  shortlistStudent(
+    @Req() req: any,
+    @Body() body: { studentId: string; purpose: string; notes?: string },
+  ) {
+    return this.service.shortlistStudent(req.user.sub, body);
+  }
+
+  @Get('talent/shortlists')
+  @Roles(UserRole.FACULTY, UserRole.HOD, UserRole.ADMIN)
+  @ApiOperation({ summary: 'Get all students shortlisted by faculty' })
+  getShortlists(@Req() req: any) {
+    return this.service.getShortlists(req.user.sub);
+  }
+
+  @Patch('talent/shortlist/:id/remove')
+  @Roles(UserRole.FACULTY, UserRole.HOD, UserRole.ADMIN)
+  @ApiOperation({ summary: 'Remove a student from shortlist' })
+  removeShortlist(@Req() req: any, @Param('id') id: string) {
+    return this.service.removeShortlist(req.user.sub, id);
+  }
 }

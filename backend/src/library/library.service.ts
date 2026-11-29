@@ -207,4 +207,29 @@ export class LibraryService {
       overdueBorrows,
     };
   }
+
+  // ── Circulation Borrows List for Library Admin ──
+  async getAllBorrows(query?: { status?: string; search?: string }) {
+    const where: any = {};
+    if (query?.status) where.status = query.status;
+    if (query?.search) {
+      where.OR = [
+        { rollOrEmpNo: { contains: query.search, mode: 'insensitive' } },
+        { bookCopy: { barcode: { contains: query.search, mode: 'insensitive' } } },
+        { bookCopy: { accessionNumber: { contains: query.search, mode: 'insensitive' } } },
+        { bookCopy: { book: { title: { contains: query.search, mode: 'insensitive' } } } },
+      ];
+    }
+
+    return this.prisma.bookBorrow.findMany({
+      where,
+      include: {
+        bookCopy: {
+          include: { book: true },
+        },
+      },
+      orderBy: { issueDate: 'desc' },
+      take: 100,
+    });
+  }
 }

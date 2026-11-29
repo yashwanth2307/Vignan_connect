@@ -54,6 +54,7 @@ EventLog.dll
 
 # Misc
 *.log
+*.tsbuildinfo
 coverage/
 .vercel
 .env*.local

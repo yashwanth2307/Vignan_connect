@@ -39,6 +39,10 @@ export function DialogTitle({ children, className }: any) {
     return <h2 className={`text-lg font-semibold leading-none tracking-tight ${className}`}>{children}</h2>;
 }
 
+export function DialogFooter({ children, className }: any) {
+    return <div className={`flex flex-col-reverse sm:flex-row sm:justify-end sm:space-x-2 ${className || ''}`}>{children}</div>;
+}
+
 export function DialogTrigger({ children, asChild, onClick }: any) {
     if (asChild) {
         return React.cloneElement(children, {

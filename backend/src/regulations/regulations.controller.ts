@@ -36,6 +36,34 @@ export class RegulationsController {
     return this.service.findAll();
   }
 
+  @Get('batch-maps')
+  @ApiOperation({ summary: 'List all batch to regulation mappings' })
+  getBatchMappings() {
+    return this.service.getBatchMappings();
+  }
+
+  @Post('batch-maps')
+  @Roles(UserRole.ADMIN, UserRole.EXAM_CELL)
+  @ApiOperation({ summary: 'Create or update batch to regulation mapping' })
+  mapBatch(
+    @Body()
+    body: {
+      batchStartYear: number;
+      batchEndYear: number;
+      regulationCode: string;
+      departmentId?: string;
+    },
+  ) {
+    return this.service.mapBatch(body);
+  }
+
+  @Post('auto-assign')
+  @Roles(UserRole.ADMIN, UserRole.EXAM_CELL)
+  @ApiOperation({ summary: 'Auto-assign canonical regulations to all students based on batch' })
+  autoAssignRegulations() {
+    return this.service.autoAssignRegulationsToStudents();
+  }
+
   @Get(':id')
   findOne(@Param('id') id: string) {
     return this.service.findOne(id);

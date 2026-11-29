@@ -4,7 +4,7 @@ import React, { createContext, useContext, useState, useEffect, useCallback } fr
 import { useRouter, usePathname } from 'next/navigation';
 import api from '@/lib/api';
 
-export type UserRole = 'ADMIN' | 'HOD' | 'FACULTY' | 'STUDENT' | 'EXAM_CELL' | 'TPO' | 'ALUMNI' | 'PARENT';
+export type UserRole = 'ADMIN' | 'HOD' | 'FACULTY' | 'STUDENT' | 'EXAM_CELL' | 'TPO' | 'ALUMNI' | 'PARENT' | 'FEE_ADMIN' | 'LIBRARY_ADMIN';
 
 export interface User {
     id: string;
@@ -94,7 +94,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
             EXAM_CELL: '/dashboard/exam-cell',
             TPO: '/dashboard/tpo',
             ALUMNI: '/dashboard/student',
-            PARENT: '/dashboard/student',
+            PARENT: '/dashboard/parent',
+            FEE_ADMIN: '/dashboard/fee-admin',
+            LIBRARY_ADMIN: '/dashboard/library-admin',
         };
         router.push(roleRoutes[data.user.role] || '/dashboard');
     };

@@ -37,10 +37,8 @@ const adminNav: NavItem[] = [
     { label: 'Academic Intelligence', href: '/dashboard/academic-intelligence', icon: ShieldCheck, badge: 'New' },
     { label: 'Accreditation (NAAC/NBA)', href: '/dashboard/admin/accreditation', icon: Award },
     { label: 'Admissions Pipeline', href: '/dashboard/admin/admissions', icon: FileCheck },
-    { label: 'Fees & Dues Ledger', href: '/dashboard/fees', icon: CreditCard },
-    { label: 'Library Catalog', href: '/dashboard/library', icon: Library },
-    { label: 'Transport Routes', href: '/dashboard/transport', icon: Bus },
-    { label: 'Hostel Allocation', href: '/dashboard/hostel', icon: Home },
+    { label: 'Fee Administration', href: '/dashboard/fee-admin', icon: CreditCard },
+    { label: 'Library Circulation', href: '/dashboard/library-admin', icon: Library },
     { label: 'Departments', href: '/dashboard/admin/departments', icon: Building2 },
     { label: 'Sections', href: '/dashboard/admin/sections', icon: Layers },
     { label: 'Regulations', href: '/dashboard/admin/regulations', icon: FileText },
@@ -101,6 +99,7 @@ const examCellNav: NavItem[] = [
 const facultyNav: NavItem[] = [
     { label: 'Dashboard', href: '/dashboard/faculty', icon: LayoutDashboard },
     { label: 'AI Campus Assistant', href: '/dashboard/ai-assistant', icon: Bot, badge: 'AI' },
+    { label: 'Student Talent Discovery', href: '/dashboard/faculty/talent', icon: Sparkles, badge: 'AI' },
     { label: 'Course LMS', href: '/dashboard/lms', icon: BookOpen },
     { label: 'Workload & Leave', href: '/dashboard/faculty/workload', icon: Activity },
     { label: 'Academic Risk Alerts', href: '/dashboard/academic-intelligence', icon: ShieldCheck },
@@ -124,23 +123,35 @@ const facultyNav: NavItem[] = [
 const studentNav: NavItem[] = [
     { label: 'Dashboard', href: '/dashboard/student', icon: LayoutDashboard },
     { label: 'AI Campus Assistant', href: '/dashboard/ai-assistant', icon: Bot, badge: 'AI' },
-    { label: 'LMS Courses', href: '/dashboard/lms', icon: BookOpen },
-    { label: 'Skill Profile', href: '/dashboard/student/profile', icon: Code2, badge: 'Placement' },
+    { label: 'Professional Profile', href: '/dashboard/student/profile', icon: Code2, badge: 'Career' },
+    { label: 'Course LMS', href: '/dashboard/lms', icon: BookOpen },
+    { label: 'Placement Drives', href: '/dashboard/student/placements', icon: Briefcase },
+    { label: 'Internship Portal', href: '/dashboard/student/internships', icon: Award, badge: 'New' },
     { label: 'Fee Dues & Receipts', href: '/dashboard/fees', icon: CreditCard },
+    { label: 'Digital Bus Pass', href: '/dashboard/student/bus-pass', icon: Bus },
     { label: 'Library Books', href: '/dashboard/library', icon: Library },
     { label: 'Timetable', href: '/dashboard/student/timetable', icon: Calendar },
     { label: 'Attendance', href: '/dashboard/student/attendance', icon: ClipboardCheck },
-    { label: 'Marks', href: '/dashboard/student/marks', icon: BarChart3 },
-    { label: 'Transport & Bus', href: '/dashboard/transport', icon: Bus },
-    { label: 'Hostel Rooms', href: '/dashboard/hostel', icon: Home },
-    { label: 'Academic Calendar', href: '/dashboard/admin/academic-calendar', icon: CalendarDays },
+    { label: 'Marks & Results', href: '/dashboard/student/marks', icon: BarChart3 },
+    { label: 'Hall Tickets', href: '/dashboard/student/hall-tickets', icon: FileText },
+    { label: 'Code Arena', href: '/dashboard/code-arena', icon: Code2 },
     { label: 'Online Classes', href: '/dashboard/admin/online-classes', icon: Video },
     { label: 'Groups', href: '/dashboard/student/groups', icon: MessageCircle },
-    { label: 'Code Arena', href: '/dashboard/code-arena', icon: Code2 },
-    { label: 'Placements', href: '/dashboard/student/placements', icon: Briefcase },
-    { label: 'Hall Tickets', href: '/dashboard/student/hall-tickets', icon: FileText },
     { label: 'Clubs', href: '/dashboard/student/clubs', icon: Sparkles },
     { label: 'Requests', href: '/dashboard/requests', icon: Send },
+];
+
+const feeAdminNav: NavItem[] = [
+    { label: 'Fee Administration', href: '/dashboard/fee-admin', icon: CreditCard },
+    { label: 'Fee Structures', href: '/dashboard/fees', icon: FileSpreadsheet },
+    { label: 'Student Ledgers & Dues', href: '/dashboard/fees', icon: Users },
+    { label: 'AI Campus Assistant', href: '/dashboard/ai-assistant', icon: Bot, badge: 'AI' },
+];
+
+const libraryAdminNav: NavItem[] = [
+    { label: 'Library Circulation Desk', href: '/dashboard/library-admin', icon: Library },
+    { label: 'Book Inventory & Barcodes', href: '/dashboard/library', icon: BookOpen },
+    { label: 'AI Campus Assistant', href: '/dashboard/ai-assistant', icon: Bot, badge: 'AI' },
 ];
 
 const tpoNav: NavItem[] = [
@@ -168,6 +179,8 @@ function getNavItems(role: UserRole): NavItem[] {
         case 'STUDENT': return studentNav;
         case 'TPO': return tpoNav;
         case 'PARENT': return parentNav;
+        case 'FEE_ADMIN': return feeAdminNav;
+        case 'LIBRARY_ADMIN': return libraryAdminNav;
         case 'ALUMNI': return studentNav;
         default: return [];
     }

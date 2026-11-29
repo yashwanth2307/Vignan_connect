@@ -117,10 +117,74 @@ export class UsersController {
   }
 
   @Get('students/section/:sectionId')
-  @Roles(UserRole.ADMIN, UserRole.FACULTY)
+  @Roles(UserRole.ADMIN, UserRole.FACULTY, UserRole.HOD)
   @ApiOperation({ summary: 'Get students by section' })
   getStudentsBySection(@Param('sectionId') sectionId: string) {
     return this.usersService.getStudentsBySection(sectionId);
+  }
+
+  // ── Student Portfolio & Skills Endpoints ──
+  @Patch('students/skill-profile')
+  @Roles(UserRole.STUDENT)
+  @ApiOperation({ summary: 'Update technical skills taxonomy and professional links' })
+  updateSkillProfile(@Req() req: any, @Body() body: any) {
+    return this.usersService.updateSkillProfile(req.user.sub, body);
+  }
+
+  @Post('students/projects')
+  @Roles(UserRole.STUDENT)
+  @ApiOperation({ summary: 'Add a project to student portfolio' })
+  addProject(@Req() req: any, @Body() body: any) {
+    return this.usersService.addProject(req.user.sub, body);
+  }
+
+  @Delete('students/projects/:id')
+  @Roles(UserRole.STUDENT)
+  @ApiOperation({ summary: 'Delete a project from portfolio' })
+  deleteProject(@Req() req: any, @Param('id') id: string) {
+    return this.usersService.deleteProject(req.user.sub, id);
+  }
+
+  @Post('students/certifications')
+  @Roles(UserRole.STUDENT)
+  @ApiOperation({ summary: 'Add a verified certificate' })
+  addCertification(@Req() req: any, @Body() body: any) {
+    return this.usersService.addCertification(req.user.sub, body);
+  }
+
+  @Delete('students/certifications/:id')
+  @Roles(UserRole.STUDENT)
+  @ApiOperation({ summary: 'Delete a certificate' })
+  deleteCertification(@Req() req: any, @Param('id') id: string) {
+    return this.usersService.deleteCertification(req.user.sub, id);
+  }
+
+  @Post('students/experiences')
+  @Roles(UserRole.STUDENT)
+  @ApiOperation({ summary: 'Add experience or internship' })
+  addExperience(@Req() req: any, @Body() body: any) {
+    return this.usersService.addExperience(req.user.sub, body);
+  }
+
+  @Delete('students/experiences/:id')
+  @Roles(UserRole.STUDENT)
+  @ApiOperation({ summary: 'Delete experience' })
+  deleteExperience(@Req() req: any, @Param('id') id: string) {
+    return this.usersService.deleteExperience(req.user.sub, id);
+  }
+
+  @Post('students/achievements')
+  @Roles(UserRole.STUDENT)
+  @ApiOperation({ summary: 'Add an achievement or hackathon win' })
+  addAchievement(@Req() req: any, @Body() body: any) {
+    return this.usersService.addAchievement(req.user.sub, body);
+  }
+
+  @Delete('students/achievements/:id')
+  @Roles(UserRole.STUDENT)
+  @ApiOperation({ summary: 'Delete an achievement' })
+  deleteAchievement(@Req() req: any, @Param('id') id: string) {
+    return this.usersService.deleteAchievement(req.user.sub, id);
   }
 
   // ── Generic :id routes come AFTER specific routes ──

@@ -25,6 +25,8 @@ enum UserRole {
   EXAM_CELL
   TPO
   PARENT
+  FEE_ADMIN
+  LIBRARY_ADMIN
 }
 
 enum AttendanceStatus {
@@ -162,6 +164,7 @@ model Department {
   feeStructures          FeeStructure[]
   accreditationEvidences AccreditationEvidence[]
   alumniProfiles         AlumniProfile[]
+  batchMaps              RegulationBatchMap[]
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -197,6 +200,7 @@ model Regulation {
   semesters Semester[]
   students  Student[]
   subjects  Subject[]
+  batchMaps RegulationBatchMap[]
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -304,8 +308,13 @@ model Student {
   skillProfile          StudentSkillProfile?
   certifications        StudentCertification[]
   resumes               StudentResume[]
+  projects              StudentProject[]
+  achievements          StudentAchievement[]
+  experiences           StudentExperience[]
   feePayments           FeePayment[]
   feeDues               FeeDues[]
+  busPass               BusPass?
+  talentShortlists      TalentShortlist[]
   hostelAllocations     HostelAllocation[]
   transportAllocations  TransportAllocation[]
   academicRiskProfile   AcademicRiskProfile?
@@ -339,6 +348,7 @@ model Faculty {
   leaves              FacultyLeave[]
   workloads           FacultyWorkload[]
   appraisals          FacultyAppraisal[]
+  talentShortlists    TalentShortlist[]
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -648,17 +658,54 @@ model ExamSession {
 }
 
 model HallTicket {
-  id         String   @id @default(uuid())
-  studentId  String
-  student    Student  @relation(fields: [studentId], references: [id])
-  semesterId String
-  semester   Semester @relation(fields: [semesterId], references: [id])
-  fileUrl    String
+  id           String    @id @default(uuid())
+  studentId    String
+  student      Student   @relation(fields: [studentId], references: [id])
+  semesterId   String
+  semester     Semester  @relation(fields: [semesterId], references: [id])
+  ticketNumber String?   @unique
+  examCenter   String    @default("Vignan Institute of Technology and Science (Autonomous), Deshmukhi, Hyderabad")
+  qrCodeData   String?
+  status       String    @default("PUBLISHED")
+  fileUrl      String?
 
   createdAt DateTime @default(now())
+  updatedAt DateTime @default(now()) @updatedAt
 
   @@unique([studentId, semesterId])
   @@map("hall_tickets")
+}
+
+model ExamCellConfig {
+  id                     String   @id @default(uuid())
+  academicYear           String
+  controllerName         String
+  controllerDesignation  String   @default("Controller of Examinations")
+  controllerSignatureUrl String?
+  institutionSealUrl     String?
+  institutionName        String   @default("Vignan Institute of Technology and Science")
+  institutionCode        String   @default("VGNT")
+  autonomousNotice       String   @default("(An Autonomous Institution - Accredited by NAAC with 'A+' Grade, Approved by AICTE, Affiliated to JNTUH)")
+  examCenter             String   @default("Vignan Institute of Technology and Science (Autonomous), Deshmukhi, Hyderabad")
+  isActive               Boolean  @default(true)
+  updatedBy              String?
+  createdAt              DateTime @default(now())
+  updatedAt              DateTime @updatedAt
+
+  @@map("exam_cell_configs")
+}
+
+model RegulationBatchMap {
+  id             String      @id @default(uuid())
+  batchStartYear Int         @unique
+  batchEndYear   Int
+  regulationId   String
+  regulation     Regulation  @relation(fields: [regulationId], references: [id])
+  departmentId   String?
+  department     Department? @relation(fields: [departmentId], references: [id])
+  createdAt      DateTime    @default(now())
+
+  @@map("regulation_batch_maps")
 }
 
 model AnswerScript {
@@ -1699,6 +1746,7 @@ model FeePayment {
   receiptNumber    String        @unique
   paidAt           DateTime      @default(now())
 
+  busPass   BusPass?
   createdAt DateTime @default(now())
 
   @@map("fee_payments")
@@ -1971,6 +2019,7 @@ model BusRoute {
   isActive      Boolean               @default(true)
   stops         BusStop[]
   allocations   TransportAllocation[]
+  busPasses     BusPass[]
 
   createdAt DateTime @default(now())
 
@@ -1986,6 +2035,7 @@ model BusStop {
   pickupFee   Float                 @default(0.0)
   stopOrder   Int
   allocations TransportAllocation[]
+  busPasses   BusPass[]
 
   @@map("bus_stops")
 }
@@ -2103,4 +2153,99 @@ model TenantSetting {
 
   @@unique([tenantId, settingKey])
   @@map("tenant_settings")
+}
+
+// ──────────────────────────────────────────
+// 14. V-CONNECT 2.0 ADVANCED CAREER & TALENT MODELS
+// ──────────────────────────────────────────
+
+model StudentProject {
+  id               String   @id @default(uuid())
+  studentId        String
+  student          Student  @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  title            String
+  description      String
+  problemStatement String?
+  technologies     String[] @default([])
+  githubUrl        String?
+  liveUrl          String?
+  mediaUrls        String[] @default([])
+  projectCategory  String   @default("ACADEMIC") // ACADEMIC, HACKATHON, PERSONAL, CLIENT
+  isTeamProject    Boolean  @default(false)
+  teamRole         String?
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @default(now()) @updatedAt
+
+  @@map("student_projects")
+}
+
+model StudentAchievement {
+  id               String    @id @default(uuid())
+  studentId        String
+  student          Student   @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  title            String
+  category         String    // HACKATHON, COMPETITION, AWARD, PUBLICATION, RESEARCH
+  eventName        String?
+  positionOrRank   String?
+  dateAchieved     DateTime?
+  proofDocumentUrl String?
+  isVerified       Boolean   @default(false)
+  createdAt        DateTime  @default(now())
+  updatedAt        DateTime  @default(now()) @updatedAt
+
+  @@map("student_achievements")
+}
+
+model StudentExperience {
+  id             String    @id @default(uuid())
+  studentId      String
+  student        Student   @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  companyOrOrg   String
+  roleTitle      String
+  experienceType String    @default("INTERNSHIP") // INTERNSHIP, FREELANCE, VOLUNTEERING, LEADERSHIP
+  startDate      DateTime
+  endDate        DateTime?
+  isCurrent      Boolean   @default(false)
+  description    String?
+  certificateUrl String?
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @default(now()) @updatedAt
+
+  @@map("student_experiences")
+}
+
+model BusPass {
+  id           String     @id @default(uuid())
+  passNumber   String     @unique // "BP-2024-00123"
+  studentId    String     @unique
+  student      Student    @relation(fields: [studentId], references: [id])
+  busRouteId   String
+  busRoute     BusRoute   @relation(fields: [busRouteId], references: [id])
+  busStopId    String
+  busStop      BusStop    @relation(fields: [busStopId], references: [id])
+  paymentId    String     @unique
+  payment      FeePayment @relation(fields: [paymentId], references: [id])
+  academicYear String
+  validFrom    DateTime
+  validUntil   DateTime
+  status       String     @default("ACTIVE") // ACTIVE, EXPIRED, CANCELLED, SUSPENDED
+  issuedAt     DateTime   @default(now())
+  updatedAt    DateTime   @default(now()) @updatedAt
+
+  @@map("bus_passes")
+}
+
+model TalentShortlist {
+  id        String   @id @default(uuid())
+  facultyId String
+  faculty   Faculty  @relation(fields: [facultyId], references: [id])
+  studentId String
+  student   Student  @relation(fields: [studentId], references: [id])
+  purpose   String   // "HACKATHON_TEAM", "RESEARCH_PROJECT", "INTERNSHIP_NOMINATION"
+  notes     String?
+  notified  Boolean  @default(false)
+  createdAt DateTime @default(now())
+
+  @@unique([facultyId, studentId, purpose])
+  @@map("talent_shortlists")
 }

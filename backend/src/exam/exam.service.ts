@@ -249,17 +249,89 @@ export class ExamService {
     return { total: entries.length, created, failed, errors };
   }
 
+  // ── Exam Cell Configuration & Official Signatures ──
+  async getExamConfig() {
+    const config = await this.prisma.examCellConfig.findFirst({
+      where: { isActive: true },
+      orderBy: { updatedAt: 'desc' },
+    });
+    if (config) return config;
+
+    return {
+      id: 'default-config',
+      academicYear: '2024-2025',
+      controllerName: 'Dr. P. Radhika',
+      controllerDesignation: 'Controller of Examinations',
+      controllerSignatureUrl: null,
+      institutionSealUrl: null,
+      institutionName: 'Vignan Institute of Technology and Science',
+      institutionCode: 'VGNT',
+      autonomousNotice:
+        '(An Autonomous Institution - Accredited by NAAC with A+ Grade, Approved by AICTE, Affiliated to JNTUH)',
+      examCenter:
+        'Vignan Institute of Technology and Science (Autonomous), Deshmukhi, Hyderabad',
+      isActive: true,
+    };
+  }
+
+  async updateExamConfig(data: {
+    academicYear?: string;
+    controllerName?: string;
+    controllerDesignation?: string;
+    controllerSignatureUrl?: string;
+    institutionSealUrl?: string;
+    institutionName?: string;
+    institutionCode?: string;
+    autonomousNotice?: string;
+    examCenter?: string;
+    updatedBy?: string;
+  }) {
+    const active = await this.prisma.examCellConfig.findFirst({
+      where: { isActive: true },
+    });
+
+    if (active) {
+      return this.prisma.examCellConfig.update({
+        where: { id: active.id },
+        data: {
+          ...data,
+          updatedAt: new Date(),
+        },
+      });
+    }
+
+    return this.prisma.examCellConfig.create({
+      data: {
+        academicYear: data.academicYear || '2024-2025',
+        controllerName: data.controllerName || 'Dr. P. Radhika',
+        controllerDesignation:
+          data.controllerDesignation || 'Controller of Examinations',
+        controllerSignatureUrl: data.controllerSignatureUrl,
+        institutionSealUrl: data.institutionSealUrl,
+        institutionName:
+          data.institutionName || 'Vignan Institute of Technology and Science',
+        institutionCode: data.institutionCode || 'VGNT',
+        autonomousNotice:
+          data.autonomousNotice ||
+          '(An Autonomous Institution - Accredited by NAAC with A+ Grade, Approved by AICTE, Affiliated to JNTUH)',
+        examCenter:
+          data.examCenter ||
+          'Vignan Institute of Technology and Science (Autonomous), Deshmukhi, Hyderabad',
+        updatedBy: data.updatedBy,
+        isActive: true,
+      },
+    });
+  }
+
   // ── Hall Ticket Generation (Exam Cell) ──
   async generateHallTickets(semesterId: string, sectionId?: string) {
-    const where: any = {};
-    if (sectionId) where.sectionId = sectionId;
-
-    // Find all students in this semester
     const semester = await this.prisma.semester.findUnique({
       where: { id: semesterId },
-      include: { department: true },
+      include: { department: true, regulation: true },
     });
     if (!semester) throw new NotFoundException('Semester not found');
+
+    const config = await this.getExamConfig();
 
     const students = await this.prisma.student.findMany({
       where: {
@@ -267,26 +339,56 @@ export class ExamService {
         departmentId: semester.departmentId,
         ...(sectionId ? { sectionId } : {}),
       },
-      include: { user: true, section: true, department: true },
+      include: { user: true, section: true, department: true, regulation: true },
     });
 
     let generated = 0;
     const tickets: any[] = [];
 
     for (const student of students) {
+      const yearPart = (config.academicYear || '2024').replace(/[^0-9]/g, '').slice(0, 4);
+      const ticketNumber = `HT-${yearPart}-${student.rollNo}`;
+      const regCode = student.regulation?.code || semester.regulation?.code || 'R22';
+
+      const qrCodeData = JSON.stringify({
+        ticketNo: ticketNumber,
+        rollNo: student.rollNo,
+        name: student.user.name,
+        semester: semester.number,
+        regulation: regCode,
+        dept: student.department.code,
+        center: config.examCenter,
+      });
+
       const existing = await this.prisma.hallTicket.findFirst({
         where: { studentId: student.id, semesterId },
       });
+
       if (!existing) {
         const ticket = await this.prisma.hallTicket.create({
           data: {
             studentId: student.id,
             semesterId,
+            ticketNumber,
+            examCenter: config.examCenter,
+            qrCodeData,
+            status: 'PUBLISHED',
             fileUrl: `/hall-tickets/${student.rollNo}-sem${semester.number}.pdf`,
           },
         });
         tickets.push(ticket);
         generated++;
+      } else {
+        const updated = await this.prisma.hallTicket.update({
+          where: { id: existing.id },
+          data: {
+            ticketNumber: existing.ticketNumber || ticketNumber,
+            examCenter: existing.examCenter || config.examCenter,
+            qrCodeData: existing.qrCodeData || qrCodeData,
+            status: 'PUBLISHED',
+          },
+        });
+        tickets.push(updated);
       }
     }
 
@@ -294,18 +396,154 @@ export class ExamService {
       message: `Generated ${generated} hall tickets for Semester ${semester.number}`,
       generated,
       total: students.length,
+      tickets,
     };
   }
 
   // ── Get Hall Tickets (Student) ──
   async getStudentHallTickets(userId: string) {
-    const student = await this.prisma.student.findUnique({ where: { userId } });
+    const student = await this.prisma.student.findUnique({
+      where: { userId },
+      include: {
+        user: { select: { name: true, email: true, phone: true } },
+        department: true,
+        regulation: true,
+        section: true,
+      },
+    });
     if (!student) return [];
-    return this.prisma.hallTicket.findMany({
+
+    const config = await this.getExamConfig();
+
+    const tickets = await this.prisma.hallTicket.findMany({
       where: { studentId: student.id },
-      include: { semester: true },
+      include: {
+        semester: {
+          include: {
+            regulation: true,
+            department: true,
+            examSessions: {
+              include: { subject: true },
+              orderBy: { date: 'asc' },
+            },
+          },
+        },
+      },
       orderBy: { createdAt: 'desc' },
     });
+
+    // Enrich each ticket with student details, exam config, and registered subjects
+    const enrichedTickets = await Promise.all(
+      tickets.map(async (t) => {
+        let subjects = t.semester.examSessions.map((es, idx) => ({
+          sNo: idx + 1,
+          subjectCode: es.subject.code,
+          subjectName: es.subject.title,
+          date: es.date,
+          slot: es.slot,
+          timeString:
+            es.slot === 'FN' ? '09:30 AM - 12:30 PM' : '02:00 PM - 05:00 PM',
+        }));
+
+        if (subjects.length === 0) {
+          const semSubjects = await this.prisma.subject.findMany({
+            where: {
+              departmentId: student.departmentId,
+              semesterNumber: t.semester.number,
+            },
+            orderBy: { code: 'asc' },
+          });
+          subjects = semSubjects.map((s, idx) => ({
+            sNo: idx + 1,
+            subjectCode: s.code,
+            subjectName: s.title,
+            date: new Date(),
+            slot: 'FN',
+            timeString: '09:30 AM - 12:30 PM',
+          }));
+        }
+
+        return {
+          ...t,
+          student: {
+            id: student.id,
+            rollNo: student.rollNo,
+            user: student.user,
+            department: student.department,
+            regulation: student.regulation,
+            section: student.section,
+            fatherName: student.fatherName,
+            photoUrl: student.photoUrl,
+          },
+          examConfig: config,
+          subjects,
+        };
+      }),
+    );
+
+    return enrichedTickets;
+  }
+
+  async getHallTicketById(id: string) {
+    const ticket = await this.prisma.hallTicket.findUnique({
+      where: { id },
+      include: {
+        student: {
+          include: {
+            user: { select: { name: true, email: true } },
+            department: true,
+            regulation: true,
+            section: true,
+          },
+        },
+        semester: {
+          include: {
+            regulation: true,
+            department: true,
+            examSessions: {
+              include: { subject: true },
+              orderBy: { date: 'asc' },
+            },
+          },
+        },
+      },
+    });
+    if (!ticket) throw new NotFoundException('Hall ticket not found');
+
+    const config = await this.getExamConfig();
+    let subjects = ticket.semester.examSessions.map((es, idx) => ({
+      sNo: idx + 1,
+      subjectCode: es.subject.code,
+      subjectName: es.subject.title,
+      date: es.date,
+      slot: es.slot,
+      timeString:
+        es.slot === 'FN' ? '09:30 AM - 12:30 PM' : '02:00 PM - 05:00 PM',
+    }));
+
+    if (subjects.length === 0) {
+      const semSubjects = await this.prisma.subject.findMany({
+        where: {
+          departmentId: ticket.student.departmentId,
+          semesterNumber: ticket.semester.number,
+        },
+        orderBy: { code: 'asc' },
+      });
+      subjects = semSubjects.map((s, idx) => ({
+        sNo: idx + 1,
+        subjectCode: s.code,
+        subjectName: s.title,
+        date: new Date(),
+        slot: 'FN',
+        timeString: '09:30 AM - 12:30 PM',
+      }));
+    }
+
+    return {
+      ...ticket,
+      examConfig: config,
+      subjects,
+    };
   }
 
   // ── Verify & Lock Marks ──
