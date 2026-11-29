@@ -31,6 +31,19 @@ import { EventsModule } from './events/events.module';
 import { AssignmentsModule } from './assignments/assignments.module';
 import { PushModule } from './push/push.module';
 
+// V-Connect 2.0 Modules
+import { LmsModule } from './lms/lms.module';
+import { FeesModule } from './fees/fees.module';
+import { LibraryModule } from './library/library.module';
+import { AdmissionsModule } from './admissions/admissions.module';
+import { FacultyMgmtModule } from './faculty-mgmt/faculty-mgmt.module';
+import { CampusFacilitiesModule } from './campus-facilities/campus-facilities.module';
+import { AiAssistantModule } from './ai-assistant/ai-assistant.module';
+import { AcademicIntelligenceModule } from './academic-intelligence/academic-intelligence.module';
+import { PlacementIntelligenceModule } from './placement-intelligence/placement-intelligence.module';
+import { AccreditationModule } from './accreditation/accreditation.module';
+import { ParentPortalModule } from './parent-portal/parent-portal.module';
+
 import { ThrottlerModule, ThrottlerGuard } from '@nestjs/throttler';
 import { APP_GUARD } from '@nestjs/core';
 
@@ -73,6 +86,19 @@ import { APP_GUARD } from '@nestjs/core';
     CollegeGalleryModule,
     EventsModule,
     AssignmentsModule,
+
+    // V-Connect 2.0 Modules
+    LmsModule,
+    FeesModule,
+    LibraryModule,
+    AdmissionsModule,
+    FacultyMgmtModule,
+    CampusFacilitiesModule,
+    AiAssistantModule,
+    AcademicIntelligenceModule,
+    PlacementIntelligenceModule,
+    AccreditationModule,
+    ParentPortalModule,
   ],
   providers: [
     {

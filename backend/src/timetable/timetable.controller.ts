@@ -82,6 +82,13 @@ export class TimetableController {
     return this.service.clearSection(sectionId);
   }
 
+  @Get('conflicts/audit')
+  @Roles(UserRole.ADMIN, UserRole.HOD)
+  @ApiOperation({ summary: 'Audit all timetable slots for faculty and room conflicts' })
+  auditConflicts() {
+    return this.service.auditAllConflicts();
+  }
+
   @Delete(':id')
   @Roles(UserRole.ADMIN)
   remove(@Param('id') id: string) {

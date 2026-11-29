@@ -4,7 +4,7 @@ import React, { createContext, useContext, useState, useEffect, useCallback } fr
 import { useRouter, usePathname } from 'next/navigation';
 import api from '@/lib/api';
 
-export type UserRole = 'ADMIN' | 'HOD' | 'FACULTY' | 'STUDENT' | 'EXAM_CELL' | 'TPO';
+export type UserRole = 'ADMIN' | 'HOD' | 'FACULTY' | 'STUDENT' | 'EXAM_CELL' | 'TPO' | 'ALUMNI' | 'PARENT';
 
 export interface User {
     id: string;
@@ -34,7 +34,7 @@ interface AuthContextType {
     loading: boolean;
     login: (email: string, password: string) => Promise<void>;
     logout: () => Promise<void>;
-    refreshUser: () => Promise<void>;
+    refreshUser: (currentPath?: string) => Promise<void>;
 }
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
@@ -45,7 +45,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     const router = useRouter();
     const pathname = usePathname();
 
-    const refreshUser = useCallback(async (currentPath: string) => {
+    const refreshUser = useCallback(async (currentPath?: string) => {
         try {
             const token = localStorage.getItem('accessToken');
             if (!token) {
@@ -55,7 +55,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
             }
             // Only validate token against server if on a protected dashboard route
             // On public pages (/, /login), skip API call entirely — no redirect
-            const isOnDashboard = currentPath.startsWith('/dashboard');
+            const pathToCheck = currentPath ?? (typeof window !== 'undefined' ? window.location.pathname : '');
+            const isOnDashboard = pathToCheck.startsWith('/dashboard');
             if (!isOnDashboard) {
                 setLoading(false);
                 return;
@@ -92,6 +93,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
             STUDENT: '/dashboard/student',
             EXAM_CELL: '/dashboard/exam-cell',
             TPO: '/dashboard/tpo',
+            ALUMNI: '/dashboard/student',
+            PARENT: '/dashboard/student',
         };
         router.push(roleRoutes[data.user.role] || '/dashboard');
     };

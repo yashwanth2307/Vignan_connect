@@ -398,4 +398,54 @@ export class TimetableService {
   async remove(id: string) {
     return this.prisma.timetableSlot.delete({ where: { id } });
   }
+
+  // ── Smart Conflict Detection Engine ──
+  async auditAllConflicts() {
+    const allSlots = await this.prisma.timetableSlot.findMany({
+      include: {
+        section: true,
+        courseOffering: {
+          include: {
+            subject: true,
+            faculty: { include: { user: { select: { name: true } } } },
+          },
+        },
+      },
+    });
+
+    const conflicts: any[] = [];
+
+    for (let i = 0; i < allSlots.length; i++) {
+      for (let j = i + 1; j < allSlots.length; j++) {
+        const s1 = allSlots[i];
+        const s2 = allSlots[j];
+
+        if (s1.dayOfWeek === s2.dayOfWeek && s1.hourIndex === s2.hourIndex) {
+          // Faculty clash: Same faculty in two different sections at same time
+          if (
+            s1.courseOffering.facultyId === s2.courseOffering.facultyId &&
+            s1.sectionId !== s2.sectionId
+          ) {
+            conflicts.push({
+              conflictType: 'FACULTY_CLASH',
+              severity: 'HIGH',
+              facultyName: s1.courseOffering.faculty.user.name,
+              dayOfWeek: s1.dayOfWeek,
+              hourIndex: s1.hourIndex,
+              description: `Faculty ${s1.courseOffering.faculty.user.name} is scheduled for Section ${s1.section.name} (${s1.courseOffering.subject.title}) and Section ${s2.section.name} (${s2.courseOffering.subject.title}) at the same time.`,
+              slotId1: s1.id,
+              slotId2: s2.id,
+            });
+          }
+        }
+      }
+    }
+
+    return {
+      totalSlotsAudited: allSlots.length,
+      conflictsCount: conflicts.length,
+      conflicts,
+      status: conflicts.length === 0 ? 'CLEAN' : 'CONFLICTS_DETECTED',
+    };
+  }
 }

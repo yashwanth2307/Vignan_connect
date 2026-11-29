@@ -750,7 +750,7 @@ export function VConnectClassroom({ roomName, userName, isHost = false }: Props)
                                 peerId={peerId}
                                 participant={p}
                                 stream={p.stream}
-                                isHost={isHost}
+                                isHost={!!isHost}
                                 onMute={muteSingleStudent}
                                 onKick={kickStudent}
                             />

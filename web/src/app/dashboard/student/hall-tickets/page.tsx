@@ -73,7 +73,7 @@ export default function StudentHallTicketsPage() {
             )}
 
             {/* Hall Ticket View Dialog */}
-            <Dialog open={!!viewTicket} onOpenChange={(open) => !open && setViewTicket(null)}>
+            <Dialog open={!!viewTicket} onOpenChange={(open: boolean) => !open && setViewTicket(null)}>
                 <DialogContent className="max-w-4xl bg-white text-black p-0 overflow-hidden">
                     <DialogHeader className="p-4 border-b bg-gray-50 flex flex-row items-center justify-between no-print">
                         <DialogTitle className="text-gray-900">Digital Hall Ticket</DialogTitle>

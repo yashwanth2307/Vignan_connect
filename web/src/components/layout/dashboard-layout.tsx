@@ -13,7 +13,8 @@ import {
     GraduationCap, FileText, BarChart3, LogOut, Key, X, Loader2, Bell,
     ChevronLeft, ChevronRight, Sun, Moon, Menu,
     UserCircle, Layers, Award, ClipboardList, Video, Code2, Trophy, Upload, MessageCircle, Briefcase,
-    CalendarDays, ArrowUpCircle, Ticket, FileSpreadsheet, Camera, Send, Sparkles
+    CalendarDays, ArrowUpCircle, Ticket, FileSpreadsheet, Camera, Send, Sparkles,
+    Bot, CreditCard, Library, Bus, Home, Activity, FileCheck, ShieldCheck, Search
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -26,10 +27,20 @@ interface NavItem {
     label: string;
     href: string;
     icon: React.ElementType;
+    badge?: string;
 }
 
 const adminNav: NavItem[] = [
     { label: 'Dashboard', href: '/dashboard/admin', icon: LayoutDashboard },
+    { label: 'AI Campus Assistant', href: '/dashboard/ai-assistant', icon: Bot, badge: 'AI' },
+    { label: 'LMS Courses', href: '/dashboard/lms', icon: BookOpen },
+    { label: 'Academic Intelligence', href: '/dashboard/academic-intelligence', icon: ShieldCheck, badge: 'New' },
+    { label: 'Accreditation (NAAC/NBA)', href: '/dashboard/admin/accreditation', icon: Award },
+    { label: 'Admissions Pipeline', href: '/dashboard/admin/admissions', icon: FileCheck },
+    { label: 'Fees & Dues Ledger', href: '/dashboard/fees', icon: CreditCard },
+    { label: 'Library Catalog', href: '/dashboard/library', icon: Library },
+    { label: 'Transport Routes', href: '/dashboard/transport', icon: Bus },
+    { label: 'Hostel Allocation', href: '/dashboard/hostel', icon: Home },
     { label: 'Departments', href: '/dashboard/admin/departments', icon: Building2 },
     { label: 'Sections', href: '/dashboard/admin/sections', icon: Layers },
     { label: 'Regulations', href: '/dashboard/admin/regulations', icon: FileText },
@@ -54,12 +65,18 @@ const adminNav: NavItem[] = [
 
 const hodNav: NavItem[] = [
     { label: 'Dashboard', href: '/dashboard/hod', icon: LayoutDashboard },
+    { label: 'AI Campus Assistant', href: '/dashboard/ai-assistant', icon: Bot, badge: 'AI' },
+    { label: 'LMS Courses', href: '/dashboard/lms', icon: BookOpen },
+    { label: 'Academic Intelligence', href: '/dashboard/academic-intelligence', icon: ShieldCheck },
+    { label: 'Accreditation Metrics', href: '/dashboard/admin/accreditation', icon: Award },
     { label: 'Sections', href: '/dashboard/admin/sections', icon: Layers },
-    { label: 'Faculty', href: '/dashboard/admin/users', icon: Users },
+    { label: 'Faculty Workload', href: '/dashboard/faculty/workload', icon: Activity },
+    { label: 'Faculty Directory', href: '/dashboard/admin/users', icon: Users },
     { label: 'Subjects', href: '/dashboard/admin/subjects', icon: BookOpen },
     { label: 'Course Offerings', href: '/dashboard/admin/course-offerings', icon: GraduationCap },
     { label: 'Timetable', href: '/dashboard/admin/timetable', icon: Calendar },
     { label: 'Attendance', href: '/dashboard/admin/attendance', icon: ClipboardCheck },
+    { label: 'Library Catalog', href: '/dashboard/library', icon: Library },
     { label: 'Online Classes', href: '/dashboard/admin/online-classes', icon: Video },
     { label: 'Academic Calendar', href: '/dashboard/admin/academic-calendar', icon: CalendarDays },
     { label: 'Semester Promotion', href: '/dashboard/admin/semester-promotion', icon: ArrowUpCircle },
@@ -83,11 +100,16 @@ const examCellNav: NavItem[] = [
 
 const facultyNav: NavItem[] = [
     { label: 'Dashboard', href: '/dashboard/faculty', icon: LayoutDashboard },
+    { label: 'AI Campus Assistant', href: '/dashboard/ai-assistant', icon: Bot, badge: 'AI' },
+    { label: 'Course LMS', href: '/dashboard/lms', icon: BookOpen },
+    { label: 'Workload & Leave', href: '/dashboard/faculty/workload', icon: Activity },
+    { label: 'Academic Risk Alerts', href: '/dashboard/academic-intelligence', icon: ShieldCheck },
     { label: 'My Classes', href: '/dashboard/faculty/classes', icon: BookOpen },
     { label: 'Timetable', href: '/dashboard/faculty/timetable', icon: Calendar },
     { label: 'Attendance', href: '/dashboard/faculty/attendance', icon: ClipboardCheck },
     { label: 'Marks Upload', href: '/dashboard/faculty/marks', icon: FileSpreadsheet },
     { label: 'Topics Taught', href: '/dashboard/faculty/topics', icon: ClipboardList },
+    { label: 'Library Catalog', href: '/dashboard/library', icon: Library },
     { label: 'Online Classes', href: '/dashboard/admin/online-classes', icon: Video },
     { label: 'Academic Calendar', href: '/dashboard/admin/academic-calendar', icon: CalendarDays },
     { label: 'Groups', href: '/dashboard/faculty/groups', icon: MessageCircle },
@@ -101,16 +123,22 @@ const facultyNav: NavItem[] = [
 
 const studentNav: NavItem[] = [
     { label: 'Dashboard', href: '/dashboard/student', icon: LayoutDashboard },
+    { label: 'AI Campus Assistant', href: '/dashboard/ai-assistant', icon: Bot, badge: 'AI' },
+    { label: 'LMS Courses', href: '/dashboard/lms', icon: BookOpen },
+    { label: 'Skill Profile', href: '/dashboard/student/profile', icon: Code2, badge: 'Placement' },
+    { label: 'Fee Dues & Receipts', href: '/dashboard/fees', icon: CreditCard },
+    { label: 'Library Books', href: '/dashboard/library', icon: Library },
     { label: 'Timetable', href: '/dashboard/student/timetable', icon: Calendar },
     { label: 'Attendance', href: '/dashboard/student/attendance', icon: ClipboardCheck },
     { label: 'Marks', href: '/dashboard/student/marks', icon: BarChart3 },
+    { label: 'Transport & Bus', href: '/dashboard/transport', icon: Bus },
+    { label: 'Hostel Rooms', href: '/dashboard/hostel', icon: Home },
     { label: 'Academic Calendar', href: '/dashboard/admin/academic-calendar', icon: CalendarDays },
     { label: 'Online Classes', href: '/dashboard/admin/online-classes', icon: Video },
     { label: 'Groups', href: '/dashboard/student/groups', icon: MessageCircle },
     { label: 'Code Arena', href: '/dashboard/code-arena', icon: Code2 },
     { label: 'Placements', href: '/dashboard/student/placements', icon: Briefcase },
     { label: 'Hall Tickets', href: '/dashboard/student/hall-tickets', icon: FileText },
-    { label: 'Profile & Photo', href: '/dashboard/student/profile', icon: Camera },
     { label: 'Clubs', href: '/dashboard/student/clubs', icon: Sparkles },
     { label: 'Requests', href: '/dashboard/requests', icon: Send },
 ];
@@ -119,8 +147,16 @@ const tpoNav: NavItem[] = [
     { label: 'Dashboard', href: '/dashboard/tpo', icon: LayoutDashboard },
     { label: 'Placement Drives', href: '/dashboard/tpo/drives', icon: Briefcase },
     { label: 'Applications', href: '/dashboard/tpo/applications', icon: ClipboardList },
+    { label: 'AI Campus Assistant', href: '/dashboard/ai-assistant', icon: Bot },
     { label: 'Announcements', href: '/dashboard/admin/announcements', icon: FileText },
     { label: 'Reports', href: '/dashboard/tpo/reports', icon: BarChart3 },
+];
+
+const parentNav: NavItem[] = [
+    { label: 'Ward Academic Overview', href: '/dashboard/parent', icon: LayoutDashboard },
+    { label: 'Fee Dues & Receipts', href: '/dashboard/fees', icon: CreditCard },
+    { label: 'AI Campus Assistant', href: '/dashboard/ai-assistant', icon: Bot, badge: 'AI' },
+    { label: 'Campus Notices', href: '/dashboard/admin/announcements', icon: Bell },
 ];
 
 function getNavItems(role: UserRole): NavItem[] {
@@ -131,6 +167,8 @@ function getNavItems(role: UserRole): NavItem[] {
         case 'FACULTY': return facultyNav;
         case 'STUDENT': return studentNav;
         case 'TPO': return tpoNav;
+        case 'PARENT': return parentNav;
+        case 'ALUMNI': return studentNav;
         default: return [];
     }
 }
@@ -210,14 +248,24 @@ export function DashboardLayout({ children }: { children: React.ReactNode }) {
                                 <item.icon className={cn("w-5 h-5 shrink-0", isActive ? "" : "group-hover:scale-110 transition-transform")} />
                                 <AnimatePresence>
                                     {!collapsed && (
-                                        <motion.span
+                                        <motion.div
                                             initial={{ opacity: 0, width: 0 }}
                                             animate={{ opacity: 1, width: 'auto' }}
                                             exit={{ opacity: 0, width: 0 }}
-                                            className="overflow-hidden whitespace-nowrap"
+                                            className="overflow-hidden whitespace-nowrap flex items-center justify-between flex-1"
                                         >
-                                            {item.label}
-                                        </motion.span>
+                                            <span>{item.label}</span>
+                                            {item.badge && (
+                                                <span className={cn(
+                                                    "text-[10px] px-1.5 py-0.5 rounded font-bold uppercase tracking-wider ml-auto",
+                                                    item.badge === 'AI' ? "bg-indigo-100 text-indigo-700 dark:bg-indigo-950 dark:text-indigo-300" :
+                                                    item.badge === 'New' ? "bg-emerald-100 text-emerald-700 dark:bg-emerald-950 dark:text-emerald-300" :
+                                                    "bg-blue-100 text-blue-700 dark:bg-blue-950 dark:text-blue-300"
+                                                )}>
+                                                    {item.badge}
+                                                </span>
+                                            )}
+                                        </motion.div>
                                     )}
                                 </AnimatePresence>
                             </Link>
@@ -323,6 +371,21 @@ export function DashboardLayout({ children }: { children: React.ReactNode }) {
                         </div>
                     </div>
                     <div className="flex items-center gap-2">
+                        <Link
+                            href="/dashboard/ai-assistant"
+                            className="hidden sm:flex items-center gap-2 px-3 py-1.5 text-xs font-semibold rounded-lg bg-indigo-50 dark:bg-indigo-950/40 text-indigo-600 dark:text-indigo-400 border border-indigo-200 dark:border-indigo-800 hover:bg-indigo-100 transition-colors shadow-xs"
+                        >
+                            <Bot className="w-4 h-4 text-indigo-500 animate-pulse" />
+                            <span>AI Campus Assistant</span>
+                        </Link>
+                        <Link
+                            href="/dashboard/admin/announcements"
+                            className="p-2 rounded-lg text-[hsl(var(--muted-foreground))] hover:bg-[hsl(var(--accent))] hover:text-[hsl(var(--foreground))] transition-colors relative"
+                            title="Announcements"
+                        >
+                            <Bell className="w-5 h-5" />
+                            <span className="absolute top-1.5 right-1.5 w-2 h-2 rounded-full bg-blue-600" />
+                        </Link>
                     </div>
                 </header>
 

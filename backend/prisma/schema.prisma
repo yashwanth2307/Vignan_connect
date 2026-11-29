@@ -24,6 +24,7 @@ enum UserRole {
   ALUMNI
   EXAM_CELL
   TPO
+  PARENT
 }
 
 enum AttendanceStatus {
@@ -130,6 +131,14 @@ model User {
   galleryPhotos       CollegeGallery[]
   pushSubscriptions   PushSubscription[]
 
+  // V-Connect 2.0 Additions
+  parentProfile       ParentProfile?
+  alumniProfile       AlumniProfile?
+  aiConversations     AiConversation[]
+  libraryBorrows      BookBorrow[]
+  campusComplaints    CampusComplaint[]
+  createdBooks        Book[]            @relation("BookCreator")
+
   @@map("users")
 }
 
@@ -147,6 +156,12 @@ model Department {
   faculty   Faculty[]
   subjects  Subject[]
   semesters Semester[]
+
+  // V-Connect 2.0 Additions
+  books                  Book[]
+  feeStructures          FeeStructure[]
+  accreditationEvidences AccreditationEvidence[]
+  alumniProfiles         AlumniProfile[]
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -284,6 +299,19 @@ model Student {
   promotionRecords      SemesterPromotionRecord[]
   eventRegistrations    EventRegistration[]
 
+  // V-Connect 2.0 Additions
+  parentMappings        ParentStudentMapping[]
+  skillProfile          StudentSkillProfile?
+  certifications        StudentCertification[]
+  resumes               StudentResume[]
+  feePayments           FeePayment[]
+  feeDues               FeeDues[]
+  hostelAllocations     HostelAllocation[]
+  transportAllocations  TransportAllocation[]
+  academicRiskProfile   AcademicRiskProfile?
+  mentorAlerts          MentorAlert[]
+  courseEnrollments     CourseEnrollment[]
+
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
@@ -305,6 +333,12 @@ model Faculty {
   createdProblems CodeProblem[]
   createdContests CodeContest[]
   groups          Group[]
+
+  // V-Connect 2.0 Additions
+  publications        FacultyPublication[]
+  leaves              FacultyLeave[]
+  workloads           FacultyWorkload[]
+  appraisals          FacultyAppraisal[]
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -361,6 +395,10 @@ model CourseOffering {
   quizzes            Quiz[]
   onlineClasses      OnlineClass[]
   groups             Group[]
+
+  // V-Connect 2.0 Additions
+  questionBanks       QuestionBank[]
+  enrollments         CourseEnrollment[]
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -494,6 +532,9 @@ model Submission {
   remarks      String?
   status       String     @default("SUBMITTED")
 
+  // V-Connect 2.0 Additions
+  submissionGrade SubmissionGrade?
+
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
@@ -512,6 +553,9 @@ model Quiz {
 
   attempts QuizAttempt[]
 
+  // V-Connect 2.0 Additions
+  questions QuizQuestion[]
+
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
@@ -526,6 +570,9 @@ model QuizAttempt {
   student     Student  @relation(fields: [studentId], references: [id])
   score       Float?
   submittedAt DateTime @default(now())
+
+  // V-Connect 2.0 Additions
+  responses QuizQuestionResponse[]
 
   @@unique([quizId, studentId])
   @@map("quiz_attempts")
@@ -1231,4 +1278,829 @@ model CollegeGallery {
   updatedAt   DateTime @updatedAt
 
   @@map("college_gallery")
+}
+
+
+// ============================================
+// V-CONNECT 2.0 — NEW ECOSYSTEM MODULES
+// ============================================
+
+// ──────────────────────────────────────────
+// 1. LMS: QUESTION BANKS, QUESTIONS, PROGRESS & GRADING
+// ──────────────────────────────────────────
+
+model QuestionBank {
+  id               String          @id @default(uuid())
+  courseOfferingId String?
+  courseOffering   CourseOffering? @relation(fields: [courseOfferingId], references: [id])
+  title            String
+  description      String?
+  category         String          @default("General")
+  tags             String[]        @default([])
+  isPublic         Boolean         @default(false)
+  createdById      String
+  questions        QuizQuestion[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@map("question_banks")
+}
+
+model QuizQuestion {
+  id             String          @id @default(uuid())
+  questionBankId String?
+  questionBank   QuestionBank?   @relation(fields: [questionBankId], references: [id])
+  quizId         String?
+  quiz           Quiz?           @relation(fields: [quizId], references: [id])
+  prompt         String
+  codeSnippet    String?
+  questionType   String          @default("MULTIPLE_CHOICE") // MULTIPLE_CHOICE, TRUE_FALSE, SHORT_ANSWER
+  optionsJson    String          @default("[]") // Array of { id, text, isCorrect, explanation }
+  points         Float           @default(1.0)
+  explanation    String?
+  responses      QuizQuestionResponse[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@map("quiz_questions")
+}
+
+model QuizQuestionResponse {
+  id             String       @id @default(uuid())
+  quizAttemptId  String
+  quizAttempt    QuizAttempt  @relation(fields: [quizAttemptId], references: [id])
+  questionId     String
+  question       QuizQuestion @relation(fields: [questionId], references: [id])
+  selectedOption String?
+  answerText     String?
+  isCorrect      Boolean      @default(false)
+  score          Float        @default(0.0)
+  evaluatedAt    DateTime     @default(now())
+
+  @@unique([quizAttemptId, questionId])
+  @@map("quiz_question_responses")
+}
+
+model CourseEnrollment {
+  id               String         @id @default(uuid())
+  courseOfferingId String
+  courseOffering   CourseOffering @relation(fields: [courseOfferingId], references: [id])
+  studentId        String
+  student          Student        @relation(fields: [studentId], references: [id])
+  enrolledAt       DateTime       @default(now())
+  status           String         @default("ACTIVE") // ACTIVE, COMPLETED, DROPPED
+  progressPercent  Float          @default(0.0)
+  completedAt      DateTime?
+
+  @@unique([courseOfferingId, studentId])
+  @@map("course_enrollments")
+}
+
+model SubmissionGrade {
+  id           String     @id @default(uuid())
+  submissionId String     @unique
+  submission   Submission @relation(fields: [submissionId], references: [id])
+  graderId     String
+  score        Float
+  maxScore     Float      @default(100.0)
+  feedback     String?
+  rubricsJson  String     @default("{}")
+  gradedAt     DateTime   @default(now())
+
+  @@map("submission_grades")
+}
+
+// ──────────────────────────────────────────
+// 2. AI CAMPUS ASSISTANT
+// ──────────────────────────────────────────
+
+model AiConversation {
+  id        String      @id @default(uuid())
+  userId    String
+  user      User        @relation(fields: [userId], references: [id])
+  title     String      @default("Campus Chat")
+  messages  AiMessage[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@map("ai_conversations")
+}
+
+model AiMessage {
+  id             String         @id @default(uuid())
+  conversationId String
+  conversation   AiConversation @relation(fields: [conversationId], references: [id])
+  role           String // "user" | "assistant" | "system"
+  content        String
+  citationsJson  String         @default("[]") // Array of { type, id, title, link }
+  createdAt      DateTime       @default(now())
+
+  @@map("ai_messages")
+}
+
+model AiAuditLog {
+  id                  String   @id @default(uuid())
+  userId              String
+  query               String
+  intent              String?
+  recordsAccessedJson String   @default("[]")
+  ipAddress           String?
+  createdAt           DateTime @default(now())
+
+  @@map("ai_audit_logs")
+}
+
+// ──────────────────────────────────────────
+// 3. ACADEMIC INTELLIGENCE
+// ──────────────────────────────────────────
+
+model AcademicRiskProfile {
+  id                 String   @id @default(uuid())
+  studentId          String   @unique
+  student            Student  @relation(fields: [studentId], references: [id])
+  attendanceScore    Float    @default(100.0)
+  internalMarksScore Float    @default(100.0)
+  overallRiskScore   Float    @default(0.0) // 0 (no risk) to 100 (critical risk)
+  riskLevel          String   @default("LOW") // LOW, MEDIUM, HIGH, CRITICAL
+  riskFactorsJson    String   @default("[]") // Array of risk factor strings
+  lastEvaluatedAt    DateTime @default(now())
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@map("academic_risk_profiles")
+}
+
+model MentorAlert {
+  id            String    @id @default(uuid())
+  studentId     String
+  student       Student   @relation(fields: [studentId], references: [id])
+  mentorId      String
+  alertType     String // LOW_ATTENDANCE, FAILING_INTERNALS, MISSING_ASSIGNMENTS
+  message       String
+  status        String    @default("OPEN") // OPEN, ACKNOWLEDGED, RESOLVED
+  resolvedNotes String?
+  createdAt     DateTime  @default(now())
+  resolvedAt    DateTime?
+
+  @@map("mentor_alerts")
+}
+
+model RiskRuleConfig {
+  id             String  @id @default(uuid())
+  ruleKey        String  @unique // e.g., "MIN_ATTENDANCE_PERCENT"
+  thresholdValue Float
+  severity       String  @default("WARNING") // WARNING, CRITICAL
+  isActive       Boolean @default(true)
+  description    String?
+
+  @@map("risk_rule_configs")
+}
+
+// ──────────────────────────────────────────
+// 4. SMART PLACEMENT INTELLIGENCE
+// ──────────────────────────────────────────
+
+model StudentSkillProfile {
+  id              String   @id @default(uuid())
+  studentId       String   @unique
+  student         Student  @relation(fields: [studentId], references: [id])
+  primarySkills   String[] @default([])
+  secondarySkills String[] @default([])
+  bio             String?
+  githubUrl       String?
+  linkedinUrl     String?
+  portfolioUrl    String?
+  codingRating    Int      @default(0)
+  verifiedPoints  Int      @default(0)
+  resumeUrl       String?
+  readinessScore  Float    @default(0.0) // 0-100%
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@map("student_skill_profiles")
+}
+
+model StudentCertification {
+  id                 String    @id @default(uuid())
+  studentId          String
+  student            Student   @relation(fields: [studentId], references: [id])
+  title              String
+  issuingOrg         String
+  issueDate          DateTime?
+  expiryDate         DateTime?
+  credentialId       String?
+  credentialUrl      String?
+  verificationStatus String    @default("VERIFIED") // PENDING, VERIFIED, REJECTED
+  createdAt          DateTime  @default(now())
+
+  @@map("student_certifications")
+}
+
+model StudentResume {
+  id         String   @id @default(uuid())
+  studentId  String
+  student    Student  @relation(fields: [studentId], references: [id])
+  title      String
+  fileUrl    String
+  parsedText String?
+  atsScore   Float    @default(0.0)
+  isPrimary  Boolean  @default(true)
+  uploadedAt DateTime @default(now())
+
+  @@map("student_resumes")
+}
+
+model PlacementEligibilityCache {
+  id                  String   @id @default(uuid())
+  driveId             String
+  studentId           String
+  isEligible          Boolean
+  matchPercentage     Float
+  missingCriteriaJson String   @default("[]")
+  evaluatedAt         DateTime @default(now())
+
+  @@unique([driveId, studentId])
+  @@map("placement_eligibility_cache")
+}
+
+// ──────────────────────────────────────────
+// 5. ACCREDITATION MANAGEMENT (NAAC / NBA / NIRF)
+// ──────────────────────────────────────────
+
+model AccreditationFramework {
+  id          String                  @id @default(uuid())
+  code        String                  @unique // e.g., "NAAC_2026", "NBA_TIER_1"
+  name        String
+  description String?
+  version     Int                     @default(1)
+  year        Int
+  isActive    Boolean                 @default(true)
+  criteria    AccreditationCriteria[]
+
+  createdAt DateTime @default(now())
+
+  @@map("accreditation_frameworks")
+}
+
+model AccreditationCriteria {
+  id          String                  @id @default(uuid())
+  frameworkId String
+  framework   AccreditationFramework  @relation(fields: [frameworkId], references: [id])
+  parentId    String?
+  code        String // e.g., "1.1.1", "2.3.2"
+  title       String
+  description String?
+  weightage   Float                   @default(0.0)
+  orderIndex  Int                     @default(0)
+  evidences   AccreditationEvidence[]
+
+  createdAt DateTime @default(now())
+
+  @@map("accreditation_criteria")
+}
+
+model AccreditationEvidence {
+  id           String                @id @default(uuid())
+  criteriaId   String
+  criteria     AccreditationCriteria @relation(fields: [criteriaId], references: [id])
+  title        String
+  description  String?
+  documentUrl  String
+  academicYear String
+  departmentId String?
+  department   Department?           @relation(fields: [departmentId], references: [id])
+  metricValue  Float?
+  status       String                @default("VERIFIED") // DRAFT, SUBMITTED, VERIFIED
+  verifiedById String?
+  uploadedById String
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@map("accreditation_evidences")
+}
+
+model FacultyPublication {
+  id                String    @id @default(uuid())
+  facultyId         String
+  faculty           Faculty   @relation(fields: [facultyId], references: [id])
+  title             String
+  journalOrConfName String
+  publicationType   String    @default("JOURNAL") // JOURNAL, CONFERENCE, BOOK_CHAPTER, PATENT
+  doiOrUrl          String?
+  indexedIn         String    @default("SCOPUS") // SCOPUS, SCI, UGC_CARE, OTHER
+  publicationDate   DateTime?
+  citationCount     Int       @default(0)
+  documentUrl       String?
+
+  createdAt DateTime @default(now())
+
+  @@map("faculty_publications")
+}
+
+// ──────────────────────────────────────────
+// 6. PARENT PORTAL
+// ──────────────────────────────────────────
+
+model ParentProfile {
+  id             String                 @id @default(uuid())
+  userId         String                 @unique
+  user           User                   @relation(fields: [userId], references: [id])
+  occupation     String?
+  alternatePhone String?
+  address        String?
+  students       ParentStudentMapping[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@map("parent_profiles")
+}
+
+model ParentStudentMapping {
+  id              String        @id @default(uuid())
+  parentProfileId String
+  parentProfile   ParentProfile @relation(fields: [parentProfileId], references: [id])
+  studentId       String
+  student         Student       @relation(fields: [studentId], references: [id])
+  relationship    String        @default("PARENT") // FATHER, MOTHER, GUARDIAN
+  isVerified      Boolean       @default(true)
+  consentGranted  Boolean       @default(true)
+  createdAt       DateTime      @default(now())
+
+  @@unique([parentProfileId, studentId])
+  @@map("parent_student_mappings")
+}
+
+model ParentNotice {
+  id         String   @id @default(uuid())
+  studentId  String
+  parentId   String?
+  title      String
+  message    String
+  noticeType String   @default("GENERAL") // ATTENDANCE_WARNING, FEE_DUE, ACADEMIC_PROGRESS, GENERAL
+  isRead     Boolean  @default(false)
+  sentAt     DateTime @default(now())
+
+  @@map("parent_notices")
+}
+
+// ──────────────────────────────────────────
+// 7. FEES MANAGEMENT
+// ──────────────────────────────────────────
+
+model FeeStructure {
+  id           String           @id @default(uuid())
+  name         String
+  departmentId String?
+  department   Department?      @relation(fields: [departmentId], references: [id])
+  academicYear String
+  totalAmount  Float
+  category     String           @default("TUITION") // TUITION, TRANSPORT, HOSTEL, EXAM, OTHER
+  isActive     Boolean          @default(true)
+  installments FeeInstallment[]
+  payments     FeePayment[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@map("fee_structures")
+}
+
+model FeeInstallment {
+  id                String       @id @default(uuid())
+  feeStructureId    String
+  feeStructure      FeeStructure @relation(fields: [feeStructureId], references: [id])
+  installmentNumber Int
+  dueDate           DateTime
+  amount            Float
+  lateFinePerDay    Float        @default(0.0)
+
+  @@map("fee_installments")
+}
+
+model FeePayment {
+  id               String        @id @default(uuid())
+  studentId        String
+  student          Student       @relation(fields: [studentId], references: [id])
+  feeStructureId   String?
+  feeStructure     FeeStructure? @relation(fields: [feeStructureId], references: [id])
+  amountPaid       Float
+  paymentMode      String        @default("ONLINE") // ONLINE, CASH, DD, CHALLAN
+  transactionRef   String        @unique
+  gatewayOrderId   String?
+  gatewayPaymentId String?
+  status           String        @default("SUCCESS") // PENDING, SUCCESS, FAILED
+  receiptNumber    String        @unique
+  paidAt           DateTime      @default(now())
+
+  createdAt DateTime @default(now())
+
+  @@map("fee_payments")
+}
+
+model FeeDues {
+  id           String   @id @default(uuid())
+  studentId    String
+  student      Student  @relation(fields: [studentId], references: [id])
+  academicYear String
+  totalFee     Float
+  amountPaid   Float    @default(0.0)
+  balanceDue   Float
+  status       String   @default("DUE") // PAID, PARTIAL, DUE, OVERDUE
+
+  updatedAt DateTime @updatedAt
+
+  @@unique([studentId, academicYear])
+  @@map("fee_dues")
+}
+
+// ──────────────────────────────────────────
+// 8. LIBRARY MANAGEMENT
+// ──────────────────────────────────────────
+
+model Book {
+  id              String            @id @default(uuid())
+  isbn            String?
+  title           String
+  author          String
+  publisher       String?
+  edition         String?
+  publicationYear Int?
+  departmentId    String?
+  department      Department?       @relation(fields: [departmentId], references: [id])
+  category        String            @default("General")
+  shelfLocation   String?
+  totalCopies     Int               @default(1)
+  availableCopies Int               @default(1)
+  coverUrl        String?
+  createdById     String?
+  createdBy       User?             @relation("BookCreator", fields: [createdById], references: [id])
+  copies          BookCopy[]
+  reservations    BookReservation[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@map("books")
+}
+
+model BookCopy {
+  id              String       @id @default(uuid())
+  bookId          String
+  book            Book         @relation(fields: [bookId], references: [id])
+  accessionNumber String       @unique
+  barcode         String       @unique
+  status          String       @default("AVAILABLE") // AVAILABLE, ISSUED, LOST, DAMAGED, RESERVED
+  borrows         BookBorrow[]
+
+  createdAt DateTime @default(now())
+
+  @@map("book_copies")
+}
+
+model BookBorrow {
+  id           String    @id @default(uuid())
+  bookCopyId   String
+  bookCopy     BookCopy  @relation(fields: [bookCopyId], references: [id])
+  userId       String
+  user         User      @relation(fields: [userId], references: [id])
+  rollOrEmpNo  String
+  issueDate    DateTime  @default(now())
+  dueDate      DateTime
+  returnDate   DateTime?
+  status       String    @default("BORROWED") // BORROWED, RETURNED, OVERDUE
+  fineAmount   Float     @default(0.0)
+  finePaid     Boolean   @default(false)
+  issuedById   String?
+  receivedById String?
+
+  createdAt DateTime @default(now())
+
+  @@map("book_borrows")
+}
+
+model BookReservation {
+  id              String   @id @default(uuid())
+  bookId          String
+  book            Book     @relation(fields: [bookId], references: [id])
+  userId          String
+  reservationDate DateTime @default(now())
+  expiryDate      DateTime
+  status          String   @default("WAITING") // WAITING, FULFILLED, CANCELLED
+
+  createdAt DateTime @default(now())
+
+  @@map("book_reservations")
+}
+
+// ──────────────────────────────────────────
+// 9. ADMISSIONS MANAGEMENT
+// ──────────────────────────────────────────
+
+model AdmissionApplication {
+  id                String              @id @default(uuid())
+  applicationNumber String              @unique
+  candidateName     String
+  email             String
+  phone             String
+  programApplied    String              @default("B.Tech")
+  departmentCode    String
+  category          String              @default("OC")
+  tenthPercentage   Float?
+  twelfthPercentage Float?
+  entranceRank      Int?
+  entranceExamName  String?
+  address           String?
+  status            String              @default("SUBMITTED") // SUBMITTED, UNDER_REVIEW, APPROVED, REJECTED, ONBOARDED
+  reviewedById      String?
+  remarks           String?
+  studentId         String?
+  documents         AdmissionDocument[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@map("admission_applications")
+}
+
+model AdmissionDocument {
+  id                 String               @id @default(uuid())
+  applicationId      String
+  application        AdmissionApplication @relation(fields: [applicationId], references: [id])
+  docType            String // PHOTO, TENTH_MARKS, TWELFTH_MARKS, CASTE_CERT, ENTRANCE_CARD, AADHAR
+  documentUrl        String
+  verificationStatus String               @default("PENDING") // PENDING, APPROVED, REJECTED
+  createdAt          DateTime             @default(now())
+
+  @@map("admission_documents")
+}
+
+// ──────────────────────────────────────────
+// 10. FACULTY WORKLOAD, LEAVE & APPRAISAL
+// ──────────────────────────────────────────
+
+model FacultyLeave {
+  id           String    @id @default(uuid())
+  facultyId    String
+  faculty      Faculty   @relation(fields: [facultyId], references: [id])
+  leaveType    String    @default("CASUAL") // CASUAL, SICK, OD, ACADEMIC, MATERNITY
+  startDate    DateTime
+  endDate      DateTime
+  numberOfDays Float
+  reason       String
+  status       String    @default("PENDING") // PENDING, APPROVED, REJECTED
+  approvedById String?
+  appliedAt    DateTime  @default(now())
+  decidedAt    DateTime?
+
+  @@map("faculty_leaves")
+}
+
+model FacultyWorkload {
+  id             String   @id @default(uuid())
+  facultyId      String
+  faculty        Faculty  @relation(fields: [facultyId], references: [id])
+  academicYear   String
+  semesterNumber Int
+  theoryHours    Int      @default(0)
+  labHours       Int      @default(0)
+  mentoringCount Int      @default(0)
+  totalHours     Int      @default(0)
+  calculatedAt   DateTime @default(now())
+
+  @@unique([facultyId, academicYear, semesterNumber])
+  @@map("faculty_workloads")
+}
+
+model FacultyAppraisal {
+  id                   String   @id @default(uuid())
+  facultyId            String
+  faculty              Faculty  @relation(fields: [facultyId], references: [id])
+  academicYear         String
+  teachingScore        Float    @default(0.0)
+  researchScore        Float    @default(0.0)
+  studentFeedbackScore Float    @default(0.0)
+  institutionalScore   Float    @default(0.0)
+  overallScore         Float    @default(0.0)
+  hodRemarks           String?
+  createdAt            DateTime @default(now())
+
+  @@unique([facultyId, academicYear])
+  @@map("faculty_appraisals")
+}
+
+// ──────────────────────────────────────────
+// 11. ALUMNI & CAMPUS COMMUNITY
+// ──────────────────────────────────────────
+
+model AlumniProfile {
+  id                      String           @id @default(uuid())
+  userId                  String           @unique
+  user                    User             @relation(fields: [userId], references: [id])
+  graduationYear          Int
+  degree                  String
+  departmentId            String
+  department              Department       @relation(fields: [departmentId], references: [id])
+  currentCompany          String?
+  currentDesignation      String?
+  workLocation            String?
+  linkedinUrl             String?
+  isAvailableForMentoring Boolean          @default(true)
+  referrals               AlumniReferral[]
+
+  createdAt DateTime @default(now())
+
+  @@map("alumni_profiles")
+}
+
+model AlumniReferral {
+  id                 String        @id @default(uuid())
+  alumniId           String
+  alumni             AlumniProfile @relation(fields: [alumniId], references: [id])
+  company            String
+  jobTitle           String
+  jobDescription     String
+  jobUrl             String?
+  experienceRequired String?
+  location           String?
+  deadline           DateTime?
+  createdAt          DateTime      @default(now())
+
+  @@map("alumni_referrals")
+}
+
+// ──────────────────────────────────────────
+// 12. SMART TIMETABLE CONFLICT AUDIT
+// ──────────────────────────────────────────
+
+model TimetableConflictAudit {
+  id                String   @id @default(uuid())
+  slotId1           String
+  slotId2           String?
+  conflictType      String // FACULTY_CLASH, ROOM_CLASH, SECTION_CLASH
+  severity          String   @default("HIGH") // HIGH, MEDIUM
+  isResolved        Boolean  @default(false)
+  resolvedById      String?
+  resolutionRemarks String?
+  detectedAt        DateTime @default(now())
+
+  @@map("timetable_conflict_audits")
+}
+
+// ──────────────────────────────────────────
+// 13. TRANSPORT & HOSTEL MODULES
+// ──────────────────────────────────────────
+
+model BusRoute {
+  id            String                @id @default(uuid())
+  routeNumber   String                @unique
+  routeName     String
+  startingPoint String
+  destination   String
+  driverName    String?
+  driverPhone   String?
+  vehicleNumber String
+  totalCapacity Int                   @default(50)
+  occupiedSeats Int                   @default(0)
+  isActive      Boolean               @default(true)
+  stops         BusStop[]
+  allocations   TransportAllocation[]
+
+  createdAt DateTime @default(now())
+
+  @@map("bus_routes")
+}
+
+model BusStop {
+  id          String                @id @default(uuid())
+  busRouteId  String
+  busRoute    BusRoute              @relation(fields: [busRouteId], references: [id])
+  stopName    String
+  arrivalTime String
+  pickupFee   Float                 @default(0.0)
+  stopOrder   Int
+  allocations TransportAllocation[]
+
+  @@map("bus_stops")
+}
+
+model TransportAllocation {
+  id           String   @id @default(uuid())
+  studentId    String
+  student      Student  @relation(fields: [studentId], references: [id])
+  busRouteId   String
+  busRoute     BusRoute @relation(fields: [busRouteId], references: [id])
+  busStopId    String
+  busStop      BusStop  @relation(fields: [busStopId], references: [id])
+  academicYear String
+  passNumber   String   @unique
+  status       String   @default("ACTIVE") // ACTIVE, EXPIRED, CANCELLED
+  allocatedAt  DateTime @default(now())
+
+  @@map("transport_allocations")
+}
+
+model HostelBlock {
+  id          String       @id @default(uuid())
+  name        String       @unique // e.g. "Boys Block A"
+  gender      String       @default("MALE") // MALE, FEMALE
+  wardenName  String?
+  wardenPhone String?
+  totalRooms  Int          @default(50)
+  rooms       HostelRoom[]
+
+  createdAt DateTime @default(now())
+
+  @@map("hostel_blocks")
+}
+
+model HostelRoom {
+  id           String             @id @default(uuid())
+  blockId      String
+  block        HostelBlock        @relation(fields: [blockId], references: [id])
+  roomNumber   String
+  floor        Int                @default(1)
+  capacity     Int                @default(3)
+  occupiedBeds Int                @default(0)
+  roomType     String             @default("NON_AC") // AC, NON_AC
+  status       String             @default("AVAILABLE") // AVAILABLE, FULL, MAINTENANCE
+  allocations  HostelAllocation[]
+
+  @@unique([blockId, roomNumber])
+  @@map("hostel_rooms")
+}
+
+model HostelAllocation {
+  id             String     @id @default(uuid())
+  studentId      String
+  student        Student    @relation(fields: [studentId], references: [id])
+  roomId         String
+  room           HostelRoom @relation(fields: [roomId], references: [id])
+  academicYear   String
+  bedNumber      Int        @default(1)
+  allocationDate DateTime   @default(now())
+  vacateDate     DateTime?
+  status         String     @default("ACTIVE") // ACTIVE, VACATED
+
+  @@map("hostel_allocations")
+}
+
+model CampusComplaint {
+  id              String    @id @default(uuid())
+  userId          String
+  user            User      @relation(fields: [userId], references: [id])
+  category        String    @default("GENERAL") // HOSTEL, TRANSPORT, ACADEMIC, INFRASTRUCTURE, CANTEEN, OTHER
+  title           String
+  description     String
+  location        String?
+  status          String    @default("OPEN") // OPEN, IN_PROGRESS, RESOLVED, REJECTED
+  assignedToId    String?
+  resolutionNotes String?
+  createdAt       DateTime  @default(now())
+  resolvedAt      DateTime?
+
+  @@map("campus_complaints")
+}
+
+// ──────────────────────────────────────────
+// 14. MULTI-TENANT SAAS FOUNDATION
+// ──────────────────────────────────────────
+
+model Tenant {
+  id             String          @id @default(uuid())
+  slug           String          @unique // e.g., "vignan-its"
+  name           String
+  domain         String?
+  logoUrl        String?
+  primaryColor   String          @default("#4F46E5")
+  secondaryColor String          @default("#06B6D4")
+  plan           String          @default("ENTERPRISE") // FREE, PRO, ENTERPRISE
+  maxStudents    Int             @default(5000)
+  isActive       Boolean         @default(true)
+  settings       TenantSetting[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@map("tenants")
+}
+
+model TenantSetting {
+  id           String   @id @default(uuid())
+  tenantId     String
+  tenant       Tenant   @relation(fields: [tenantId], references: [id])
+  settingKey   String
+  settingValue String
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([tenantId, settingKey])
+  @@map("tenant_settings")
 }
