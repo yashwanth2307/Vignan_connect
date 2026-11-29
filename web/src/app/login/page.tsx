@@ -2,7 +2,7 @@
 
 import React, { useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { GraduationCap, Eye, EyeOff, Loader2, ArrowLeft, X } from 'lucide-react';
+import { GraduationCap, Eye, EyeOff, Loader2, ArrowLeft, X, CreditCard, BookOpen } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -135,9 +135,31 @@ export default function LoginPage() {
                 className="flex-1 flex items-center justify-center p-6 bg-[hsl(var(--background))]"
             >
                 <div className="w-full max-w-md">
-                    <Link href="/" className="inline-flex items-center gap-1 text-sm text-[hsl(var(--muted-foreground))] hover:text-[hsl(var(--foreground))] mb-8 transition-colors">
+                    <Link href="/" className="inline-flex items-center gap-1 text-sm text-[hsl(var(--muted-foreground))] hover:text-[hsl(var(--foreground))] mb-6 transition-colors">
                         <ArrowLeft className="w-4 h-4" /> Back to home
                     </Link>
+
+                    {/* Role / Portal Switcher */}
+                    <div className="grid grid-cols-3 p-1 bg-[hsl(var(--muted))] rounded-xl text-xs font-medium mb-4">
+                        <button
+                            type="button"
+                            className="py-2 text-center rounded-lg bg-[hsl(var(--background))] text-blue-600 font-bold shadow-sm flex items-center justify-center gap-1"
+                        >
+                            <GraduationCap className="w-3.5 h-3.5" /> Campus
+                        </button>
+                        <Link
+                            href="/login/fee-admin"
+                            className="py-2 text-center rounded-lg text-[hsl(var(--muted-foreground))] hover:text-[hsl(var(--foreground))] flex items-center justify-center gap-1 transition"
+                        >
+                            <CreditCard className="w-3.5 h-3.5" /> Fee Admin
+                        </Link>
+                        <Link
+                            href="/login/library-admin"
+                            className="py-2 text-center rounded-lg text-[hsl(var(--muted-foreground))] hover:text-[hsl(var(--foreground))] flex items-center justify-center gap-1 transition"
+                        >
+                            <BookOpen className="w-3.5 h-3.5" /> Library Admin
+                        </Link>
+                    </div>
 
                     <Card className="border-0 shadow-soft-lg">
                         <CardHeader className="space-y-1 pb-4">

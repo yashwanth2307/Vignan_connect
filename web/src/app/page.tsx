@@ -507,7 +507,18 @@ export default function LandingPage() {
             </div>
             <span className="font-bold text-lg">Vignan Institute of Technology & Science</span>
           </div>
-          <p className="text-sm text-[hsl(var(--muted-foreground))]">© 2026 VGNT Deshmukhi. All rights reserved. | Powered by V-Connect</p>
+          <div className="flex items-center gap-4 text-xs text-[hsl(var(--muted-foreground))] flex-wrap justify-center">
+            <Link href="/login" className="hover:text-blue-600 transition">Campus Portal</Link>
+            <span>•</span>
+            <Link href="/login/fee-admin" className="hover:text-blue-600 transition font-medium">Fee Admin Login</Link>
+            <span>•</span>
+            <Link href="/login/library-admin" className="hover:text-blue-600 transition font-medium">Library Admin Login</Link>
+            <span>•</span>
+            <Link href="/admissions" className="hover:text-blue-600 transition">Admissions</Link>
+            <span>•</span>
+            <Link href="/achievements" className="hover:text-blue-600 transition">Achievements</Link>
+          </div>
+          <p className="text-xs text-[hsl(var(--muted-foreground))]">© 2026 VGNT Deshmukhi. | V-Connect 2.0</p>
         </div>
       </footer>
     </div>

@@ -71,12 +71,44 @@ async function main() {
   });
   console.log('✅ Exam Cell user created: examcell@vignan.edu');
 
+  // ── Create Fee Admin user if not exists ──
+  const feeAdminPassword = await bcrypt.hash('Feeadmin@123', 12);
+  await prisma.user.upsert({
+    where: { email: 'feeadmin@vignan.edu' },
+    update: { role: UserRole.FEE_ADMIN },
+    create: {
+      name: 'Fee Accounts Officer',
+      email: 'feeadmin@vignan.edu',
+      phone: '9000000003',
+      passwordHash: feeAdminPassword,
+      role: UserRole.FEE_ADMIN,
+    },
+  });
+  console.log('✅ Fee Admin user created: feeadmin@vignan.edu');
+
+  // ── Create Library Admin user if not exists ──
+  const libraryAdminPassword = await bcrypt.hash('Libraryadmin@123', 12);
+  await prisma.user.upsert({
+    where: { email: 'libraryadmin@vignan.edu' },
+    update: { role: UserRole.LIBRARY_ADMIN },
+    create: {
+      name: 'Head Librarian',
+      email: 'libraryadmin@vignan.edu',
+      phone: '9000000004',
+      passwordHash: libraryAdminPassword,
+      role: UserRole.LIBRARY_ADMIN,
+    },
+  });
+  console.log('✅ Library Admin user created: libraryadmin@vignan.edu');
+
   console.log('\n🎉 Seed completed successfully!');
   console.log('\n📋 Login Credentials:');
-  console.log('─────────────────────────────────────');
-  console.log('Admin:      admin@vignan.edu      / Admin@123');
-  console.log('Exam Cell:  examcell@vignan.edu   / Examcell@123');
-  console.log('─────────────────────────────────────');
+  console.log('───────────────────────────────────────────────────────');
+  console.log('Admin:          admin@vignan.edu          / Admin@123');
+  console.log('Exam Cell:      examcell@vignan.edu       / Examcell@123');
+  console.log('Fee Admin:      feeadmin@vignan.edu       / Feeadmin@123');
+  console.log('Library Admin:  libraryadmin@vignan.edu   / Libraryadmin@123');
+  console.log('───────────────────────────────────────────────────────');
 }
 
 main()
