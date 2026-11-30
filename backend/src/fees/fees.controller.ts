@@ -125,6 +125,34 @@ export class FeesController {
     return this.service.getBusRoutes();
   }
 
+  @Post('bus-routes')
+  @Roles(UserRole.ADMIN, UserRole.FEE_ADMIN)
+  @ApiOperation({ summary: 'Create new college bus route with stops and pickup fees' })
+  createBusRoute(@Body() body: any) {
+    return this.service.createBusRoute(body);
+  }
+
+  @Put('bus-routes/:id')
+  @Roles(UserRole.ADMIN, UserRole.FEE_ADMIN)
+  @ApiOperation({ summary: 'Update college bus route and its stops' })
+  updateBusRoute(@Param('id') id: string, @Body() body: any) {
+    return this.service.updateBusRoute(id, body);
+  }
+
+  @Delete('bus-routes/:id')
+  @Roles(UserRole.ADMIN, UserRole.FEE_ADMIN)
+  @ApiOperation({ summary: 'Delete college bus route' })
+  deleteBusRoute(@Param('id') id: string) {
+    return this.service.deleteBusRoute(id);
+  }
+
+  @Get('bus-routes/:id/students')
+  @Roles(UserRole.ADMIN, UserRole.FEE_ADMIN)
+  @ApiOperation({ summary: 'Get list of students assigned to this bus route' })
+  getRouteStudents(@Param('id') id: string) {
+    return this.service.getRouteStudents(id);
+  }
+
   @Post('admin/assign-bus-fee')
   @Roles(UserRole.ADMIN, UserRole.FEE_ADMIN)
   @ApiOperation({ summary: 'Assign additional bus transit fee to selected students' })

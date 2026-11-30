@@ -296,9 +296,11 @@ export class FeesService {
     };
   }
 
-  // ── Bus Routes and Stops List for Fee Administration ──
+  // ── Bus Routes List with Real Occupied Counts ──
   async getBusRoutes() {
-    let routes = await this.prisma.busRoute.findMany({
+    await this.ensureStandardBusRoutes();
+
+    const routes = await this.prisma.busRoute.findMany({
       where: { isActive: true },
       include: {
         stops: { orderBy: { stopOrder: 'asc' } },
@@ -307,60 +309,273 @@ export class FeesService {
       orderBy: { routeNumber: 'asc' },
     });
 
-    if (!routes.length) {
-      // Seed default institutional routes if none exists
-      const r1 = await this.prisma.busRoute.create({
-        data: {
-          routeNumber: 'R-01',
-          routeName: 'Dilsukhnagar - LB Nagar - VGNT Campus',
-          startingPoint: 'Dilsukhnagar',
-          destination: 'VGNT Deshmukhi Campus',
-          driverName: 'K. Ramesh',
-          driverPhone: '+91 98480 12345',
-          vehicleNumber: 'TS 08 UB 4567',
-          totalCapacity: 50,
-          occupiedSeats: 0,
-          stops: {
-            create: [
-              { stopName: 'Dilsukhnagar Metro', arrivalTime: '07:30 AM', pickupFee: 18000, stopOrder: 1 },
-              { stopName: 'Kothapet Fruit Market', arrivalTime: '07:40 AM', pickupFee: 18000, stopOrder: 2 },
-              { stopName: 'LB Nagar Ring Road', arrivalTime: '07:55 AM', pickupFee: 16000, stopOrder: 3 },
-              { stopName: 'Hayathnagar Depot', arrivalTime: '08:15 AM', pickupFee: 14000, stopOrder: 4 },
-              { stopName: 'VGNT College Main Gate', arrivalTime: '08:45 AM', pickupFee: 0, stopOrder: 5 },
-            ],
-          },
-        },
-        include: { stops: true, _count: { select: { busPasses: true } } },
-      });
+    const routesWithCounts = await Promise.all(
+      routes.map(async (r) => {
+        const studentCount = await this.prisma.student.count({
+          where: { busRouteId: r.id, usesBus: true },
+        });
+        return {
+          ...r,
+          occupiedSeats: studentCount,
+        };
+      }),
+    );
 
-      const r2 = await this.prisma.busRoute.create({
-        data: {
-          routeNumber: 'R-02',
-          routeName: 'ECIL - Uppal - Ramanthapur - VGNT Campus',
-          startingPoint: 'ECIL Crossroads',
-          destination: 'VGNT Deshmukhi Campus',
-          driverName: 'M. Srinivas',
-          driverPhone: '+91 98480 54321',
-          vehicleNumber: 'TS 08 UB 7890',
-          totalCapacity: 50,
-          occupiedSeats: 0,
-          stops: {
-            create: [
-              { stopName: 'ECIL Crossroads', arrivalTime: '07:20 AM', pickupFee: 20000, stopOrder: 1 },
-              { stopName: 'Habsiguda Metro', arrivalTime: '07:40 AM', pickupFee: 18000, stopOrder: 2 },
-              { stopName: 'Uppal Ring Road', arrivalTime: '07:55 AM', pickupFee: 16000, stopOrder: 3 },
-              { stopName: 'Nagole Metro', arrivalTime: '08:10 AM', pickupFee: 15000, stopOrder: 4 },
-              { stopName: 'VGNT College Main Gate', arrivalTime: '08:45 AM', pickupFee: 0, stopOrder: 5 },
-            ],
-          },
-        },
-        include: { stops: true, _count: { select: { busPasses: true } } },
-      });
+    return routesWithCounts;
+  }
 
-      routes = [r1, r2];
+  // ── Create Bus Route ──
+  async createBusRoute(data: {
+    routeNumber: string;
+    routeName: string;
+    startingPoint: string;
+    destination?: string;
+    driverName?: string;
+    driverPhone?: string;
+    vehicleNumber: string;
+    totalCapacity?: number;
+    stops: Array<{ stopName: string; arrivalTime: string; pickupFee: number; stopOrder?: number }>;
+  }) {
+    const existing = await this.prisma.busRoute.findUnique({
+      where: { routeNumber: data.routeNumber },
+    });
+    if (existing) {
+      throw new BadRequestException(`Route with number ${data.routeNumber} already exists`);
     }
 
-    return routes;
+    const route = await this.prisma.busRoute.create({
+      data: {
+        routeNumber: data.routeNumber,
+        routeName: data.routeName,
+        startingPoint: data.startingPoint,
+        destination: data.destination || 'VGNT Deshmukhi Campus',
+        driverName: data.driverName || 'Designated Campus Driver',
+        driverPhone: data.driverPhone || '+91 98480 00000',
+        vehicleNumber: data.vehicleNumber,
+        totalCapacity: Number(data.totalCapacity) || 50,
+        occupiedSeats: 0,
+        isActive: true,
+        stops: {
+          create: (data.stops || []).map((s, idx) => ({
+            stopName: s.stopName,
+            arrivalTime: s.arrivalTime || '07:30 AM',
+            pickupFee: Number(s.pickupFee) || 18000,
+            stopOrder: s.stopOrder !== undefined ? Number(s.stopOrder) : idx + 1,
+          })),
+        },
+      },
+      include: { stops: { orderBy: { stopOrder: 'asc' } } },
+    });
+
+    return route;
+  }
+
+  // ── Update Bus Route ──
+  async updateBusRoute(id: string, data: {
+    routeNumber?: string;
+    routeName?: string;
+    startingPoint?: string;
+    destination?: string;
+    driverName?: string;
+    driverPhone?: string;
+    vehicleNumber?: string;
+    totalCapacity?: number;
+    stops?: Array<{ id?: string; stopName: string; arrivalTime: string; pickupFee: number; stopOrder?: number }>;
+  }) {
+    const existing = await this.prisma.busRoute.findUnique({ where: { id } });
+    if (!existing) throw new NotFoundException('Bus route not found');
+
+    if (data.stops && data.stops.length > 0) {
+      await this.prisma.busStop.deleteMany({ where: { busRouteId: id } });
+      await this.prisma.busStop.createMany({
+        data: data.stops.map((s, idx) => ({
+          busRouteId: id,
+          stopName: s.stopName,
+          arrivalTime: s.arrivalTime || '07:30 AM',
+          pickupFee: Number(s.pickupFee) || 18000,
+          stopOrder: s.stopOrder !== undefined ? Number(s.stopOrder) : idx + 1,
+        })),
+      });
+    }
+
+    return this.prisma.busRoute.update({
+      where: { id },
+      data: {
+        routeNumber: data.routeNumber ?? existing.routeNumber,
+        routeName: data.routeName ?? existing.routeName,
+        startingPoint: data.startingPoint ?? existing.startingPoint,
+        destination: data.destination ?? existing.destination,
+        driverName: data.driverName ?? existing.driverName,
+        driverPhone: data.driverPhone ?? existing.driverPhone,
+        vehicleNumber: data.vehicleNumber ?? existing.vehicleNumber,
+        totalCapacity: data.totalCapacity !== undefined ? Number(data.totalCapacity) : existing.totalCapacity,
+      },
+      include: { stops: { orderBy: { stopOrder: 'asc' } } },
+    });
+  }
+
+  // ── Delete Bus Route ──
+  async deleteBusRoute(id: string) {
+    const existing = await this.prisma.busRoute.findUnique({ where: { id } });
+    if (!existing) throw new NotFoundException('Bus route not found');
+
+    await this.prisma.busStop.deleteMany({ where: { busRouteId: id } });
+    return this.prisma.busRoute.delete({ where: { id } });
+  }
+
+  // ── Get Students Assigned to a Specific Bus Route ──
+  async getRouteStudents(routeId: string) {
+    const students = await this.prisma.student.findMany({
+      where: { busRouteId: routeId, usesBus: true },
+      include: {
+        user: { select: { name: true, email: true, phone: true } },
+        department: true,
+        section: true,
+        feeDues: true,
+        busPass: { include: { busStop: true } },
+      },
+    });
+
+    const route = await this.prisma.busRoute.findUnique({
+      where: { id: routeId },
+      include: { stops: { orderBy: { stopOrder: 'asc' } } },
+    });
+
+    return {
+      route,
+      studentCount: students.length,
+      students: students.map((s) => ({
+        id: s.id,
+        rollNo: s.rollNo,
+        name: s.user.name,
+        email: s.user.email,
+        phone: s.studentPhone || s.user.phone,
+        department: s.department.code,
+        section: s.section.name,
+        currentYear: s.currentYear,
+        busFee: (s as any).busFee || 18000,
+        busStop: s.busPass?.busStop?.stopName || route?.stops?.find(st => st.id === (s as any).busStopId)?.stopName || 'Standard Campus Stop',
+        busPassStatus: s.busPass?.status || 'PENDING_PAYMENT',
+        balanceDue: s.feeDues[0]?.balanceDue || 0,
+        dueStatus: s.feeDues[0]?.status || 'DUE',
+      })),
+    };
+  }
+
+  // ── Helper to Seed Comprehensive VGNT Bus Routes ──
+  private async ensureStandardBusRoutes() {
+    const standardRoutes = [
+      {
+        routeNumber: 'R-01',
+        routeName: 'Dilsukhnagar - LB Nagar - VGNT Campus',
+        startingPoint: 'Dilsukhnagar',
+        destination: 'VGNT Deshmukhi Campus',
+        driverName: 'K. Ramesh',
+        driverPhone: '+91 98480 12345',
+        vehicleNumber: 'TS 08 UB 4567',
+        totalCapacity: 50,
+        stops: [
+          { stopName: 'Dilsukhnagar Metro', arrivalTime: '07:30 AM', pickupFee: 18000, stopOrder: 1 },
+          { stopName: 'Kothapet Fruit Market', arrivalTime: '07:40 AM', pickupFee: 18000, stopOrder: 2 },
+          { stopName: 'LB Nagar Ring Road', arrivalTime: '07:55 AM', pickupFee: 16000, stopOrder: 3 },
+          { stopName: 'Hayathnagar Depot', arrivalTime: '08:15 AM', pickupFee: 14000, stopOrder: 4 },
+          { stopName: 'VGNT College Main Gate', arrivalTime: '08:45 AM', pickupFee: 0, stopOrder: 5 },
+        ],
+      },
+      {
+        routeNumber: 'R-02',
+        routeName: 'ECIL - Uppal - Ramanthapur - VGNT Campus',
+        startingPoint: 'ECIL Crossroads',
+        destination: 'VGNT Deshmukhi Campus',
+        driverName: 'M. Srinivas',
+        driverPhone: '+91 98480 54321',
+        vehicleNumber: 'TS 08 UB 7890',
+        totalCapacity: 50,
+        stops: [
+          { stopName: 'ECIL Crossroads', arrivalTime: '07:20 AM', pickupFee: 20000, stopOrder: 1 },
+          { stopName: 'Habsiguda Metro', arrivalTime: '07:40 AM', pickupFee: 18000, stopOrder: 2 },
+          { stopName: 'Uppal Ring Road', arrivalTime: '07:55 AM', pickupFee: 16000, stopOrder: 3 },
+          { stopName: 'Nagole Metro', arrivalTime: '08:10 AM', pickupFee: 15000, stopOrder: 4 },
+          { stopName: 'VGNT College Main Gate', arrivalTime: '08:45 AM', pickupFee: 0, stopOrder: 5 },
+        ],
+      },
+      {
+        routeNumber: 'R-03',
+        routeName: 'Secunderabad - Tarnaka - Uppal - VGNT Campus',
+        startingPoint: 'Secunderabad Railway Station',
+        destination: 'VGNT Deshmukhi Campus',
+        driverName: 'P. Yadagiri',
+        driverPhone: '+91 98480 98765',
+        vehicleNumber: 'TS 08 UB 2345',
+        totalCapacity: 50,
+        stops: [
+          { stopName: 'Secunderabad Station (Gurudwara)', arrivalTime: '07:15 AM', pickupFee: 22000, stopOrder: 1 },
+          { stopName: 'Tarnaka Flyover', arrivalTime: '07:35 AM', pickupFee: 20000, stopOrder: 2 },
+          { stopName: 'NGRI Metro', arrivalTime: '07:45 AM', pickupFee: 18000, stopOrder: 3 },
+          { stopName: 'Boduppal Crossroads', arrivalTime: '08:05 AM', pickupFee: 16000, stopOrder: 4 },
+          { stopName: 'VGNT College Main Gate', arrivalTime: '08:45 AM', pickupFee: 0, stopOrder: 5 },
+        ],
+      },
+      {
+        routeNumber: 'R-04',
+        routeName: 'Mehdipatnam - Chandrayangutta - Sagar Ring Road - VGNT Campus',
+        startingPoint: 'Mehdipatnam Rythu Bazaar',
+        destination: 'VGNT Deshmukhi Campus',
+        driverName: 'V. Venkatesh',
+        driverPhone: '+91 98480 34567',
+        vehicleNumber: 'TS 08 UB 8901',
+        totalCapacity: 50,
+        stops: [
+          { stopName: 'Mehdipatnam Bus Depot', arrivalTime: '07:10 AM', pickupFee: 22000, stopOrder: 1 },
+          { stopName: 'Chandrayangutta Crossroads', arrivalTime: '07:35 AM', pickupFee: 20000, stopOrder: 2 },
+          { stopName: 'Santoshnagar (DRDO)', arrivalTime: '07:50 AM', pickupFee: 18000, stopOrder: 3 },
+          { stopName: 'BN Reddy Nagar', arrivalTime: '08:10 AM', pickupFee: 16000, stopOrder: 4 },
+          { stopName: 'VGNT College Main Gate', arrivalTime: '08:45 AM', pickupFee: 0, stopOrder: 5 },
+        ],
+      },
+      {
+        routeNumber: 'R-05',
+        routeName: 'Kukatpally - Ameerpet - Koti - VGNT Campus',
+        startingPoint: 'Kukatpally Y-Junction',
+        destination: 'VGNT Deshmukhi Campus',
+        driverName: 'B. Krishna',
+        driverPhone: '+91 98480 67890',
+        vehicleNumber: 'TS 08 UB 1122',
+        totalCapacity: 50,
+        stops: [
+          { stopName: 'Kukatpally Y-Junction', arrivalTime: '07:00 AM', pickupFee: 24000, stopOrder: 1 },
+          { stopName: 'Ameerpet Metro', arrivalTime: '07:20 AM', pickupFee: 22000, stopOrder: 2 },
+          { stopName: 'Koti Women’s College', arrivalTime: '07:45 AM', pickupFee: 20000, stopOrder: 3 },
+          { stopName: 'Malakpet Super Bazaar', arrivalTime: '08:00 AM', pickupFee: 18000, stopOrder: 4 },
+          { stopName: 'VGNT College Main Gate', arrivalTime: '08:45 AM', pickupFee: 0, stopOrder: 5 },
+        ],
+      },
+    ];
+
+    for (const r of standardRoutes) {
+      const exists = await this.prisma.busRoute.findUnique({
+        where: { routeNumber: r.routeNumber },
+      });
+      if (!exists) {
+        await this.prisma.busRoute.create({
+          data: {
+            routeNumber: r.routeNumber,
+            routeName: r.routeName,
+            startingPoint: r.startingPoint,
+            destination: r.destination,
+            driverName: r.driverName,
+            driverPhone: r.driverPhone,
+            vehicleNumber: r.vehicleNumber,
+            totalCapacity: r.totalCapacity,
+            occupiedSeats: 0,
+            isActive: true,
+            stops: {
+              create: r.stops,
+            },
+          },
+        });
+      }
+    }
   }
 
   // ── Assign Additional Bus Fee to Selected Student(s) ──

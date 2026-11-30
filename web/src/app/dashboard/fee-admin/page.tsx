@@ -33,6 +33,9 @@ import {
     Mail,
     MapPin,
     X,
+    Phone,
+    Navigation,
+    UserCheck,
 } from 'lucide-react';
 import api from '@/lib/api';
 
@@ -123,6 +126,31 @@ export default function FeeAdminDashboard() {
         academicYear: '2026-2027',
     });
     const [submittingBusFee, setSubmittingBusFee] = useState(false);
+
+    // Modal state for Creating / Editing Bus Routes
+    const [showRouteModal, setShowRouteModal] = useState(false);
+    const [isEditingRoute, setIsEditingRoute] = useState(false);
+    const [routeForm, setRouteForm] = useState({
+        id: '',
+        routeNumber: 'R-01',
+        routeName: '',
+        startingPoint: '',
+        destination: 'VGNT Deshmukhi Campus',
+        driverName: '',
+        driverPhone: '',
+        vehicleNumber: '',
+        totalCapacity: 50,
+        stops: [
+          { stopName: '', arrivalTime: '07:30 AM', pickupFee: 18000, stopOrder: 1 },
+          { stopName: 'VGNT College Main Gate', arrivalTime: '08:45 AM', pickupFee: 0, stopOrder: 2 },
+        ],
+    });
+    const [submittingRoute, setSubmittingRoute] = useState(false);
+
+    // Modal state for viewing route passengers
+    const [showPassengersModal, setShowPassengersModal] = useState(false);
+    const [routePassengersData, setRoutePassengersData] = useState<any>(null);
+    const [loadingPassengers, setLoadingPassengers] = useState(false);
 
     const loadData = async () => {
         try {
@@ -289,15 +317,19 @@ export default function FeeAdminDashboard() {
     };
 
     // Open Assign Bus Fee Modal
-    const openAssignBusModal = (student?: any) => {
+    const openAssignBusModal = (student?: any, defaultRouteId?: string) => {
+        const routeId = defaultRouteId || (student?.busRouteId || (busRoutes[0]?.id || ''));
+        const route = busRoutes.find(r => r.id === routeId);
+        const defaultStop = route?.stops?.[0];
+
         if (student) {
             setBusForm({
                 studentId: student.studentId || student.id,
                 studentRoll: student.student?.rollNo || student.rollNo || '',
                 studentName: student.student?.user?.name || student.user?.name || '',
-                busRouteId: student.busRouteId || (busRoutes[0]?.id || ''),
-                busStopId: student.busStopId || '',
-                busFeeAmount: String(student.busFee || 18000),
+                busRouteId: routeId,
+                busStopId: student.busStopId || (defaultStop?.id || ''),
+                busFeeAmount: String(student.busFee || defaultStop?.pickupFee || 18000),
                 academicYear: '2026-2027',
             });
         } else {
@@ -305,9 +337,9 @@ export default function FeeAdminDashboard() {
                 studentId: '',
                 studentRoll: '',
                 studentName: '',
-                busRouteId: busRoutes[0]?.id || '',
-                busStopId: '',
-                busFeeAmount: '18000',
+                busRouteId: routeId,
+                busStopId: defaultStop?.id || '',
+                busFeeAmount: String(defaultStop?.pickupFee || 18000),
                 academicYear: '2026-2027',
             });
         }
@@ -351,6 +383,123 @@ export default function FeeAdminDashboard() {
             alert('Bus transit fee removed and dues adjusted successfully.');
         } catch (err: any) {
             alert(err.message || 'Failed to remove bus fee');
+        }
+    };
+
+    // Open Modal for Creating Route
+    const openCreateRouteModal = () => {
+        setIsEditingRoute(false);
+        const nextRouteNum = `R-0${busRoutes.length + 1}`;
+        setRouteForm({
+            id: '',
+            routeNumber: nextRouteNum,
+            routeName: '',
+            startingPoint: '',
+            destination: 'VGNT Deshmukhi Campus',
+            driverName: '',
+            driverPhone: '',
+            vehicleNumber: '',
+            totalCapacity: 50,
+            stops: [
+                { stopName: '', arrivalTime: '07:20 AM', pickupFee: 18000, stopOrder: 1 },
+                { stopName: '', arrivalTime: '07:45 AM', pickupFee: 16000, stopOrder: 2 },
+                { stopName: 'VGNT College Main Gate', arrivalTime: '08:45 AM', pickupFee: 0, stopOrder: 3 },
+            ],
+        });
+        setShowRouteModal(true);
+    };
+
+    // Open Modal for Editing Route
+    const openEditRouteModal = (route: any) => {
+        setIsEditingRoute(true);
+        setRouteForm({
+            id: route.id,
+            routeNumber: route.routeNumber,
+            routeName: route.routeName,
+            startingPoint: route.startingPoint,
+            destination: route.destination,
+            driverName: route.driverName || '',
+            driverPhone: route.driverPhone || '',
+            vehicleNumber: route.vehicleNumber || '',
+            totalCapacity: route.totalCapacity || 50,
+            stops: route.stops && route.stops.length > 0 ? route.stops.map((s: any) => ({ ...s })) : [
+                { stopName: route.startingPoint, arrivalTime: '07:30 AM', pickupFee: 18000, stopOrder: 1 },
+                { stopName: 'VGNT College Main Gate', arrivalTime: '08:45 AM', pickupFee: 0, stopOrder: 2 },
+            ],
+        });
+        setShowRouteModal(true);
+    };
+
+    // Add Stop in Route Form
+    const handleAddStopToForm = () => {
+        setRouteForm({
+            ...routeForm,
+            stops: [
+                ...routeForm.stops,
+                {
+                    stopName: '',
+                    arrivalTime: '08:00 AM',
+                    pickupFee: 16000,
+                    stopOrder: routeForm.stops.length + 1,
+                },
+            ],
+        });
+    };
+
+    // Remove Stop from Route Form
+    const handleRemoveStopFromForm = (index: number) => {
+        if (routeForm.stops.length <= 1) return;
+        const newStops = routeForm.stops.filter((_, idx) => idx !== index);
+        setRouteForm({ ...routeForm, stops: newStops });
+    };
+
+    // Save Bus Route (Create or Update)
+    const handleSaveRoute = async (e: React.FormEvent) => {
+        e.preventDefault();
+        try {
+            setSubmittingRoute(true);
+            if (isEditingRoute) {
+                await api.put(`/fees/bus-routes/${routeForm.id}`, routeForm);
+                alert(`Bus route ${routeForm.routeNumber} updated successfully!`);
+            } else {
+                await api.post('/fees/bus-routes', routeForm);
+                alert(`Bus route ${routeForm.routeNumber} created successfully!`);
+            }
+            setShowRouteModal(false);
+            await loadData();
+        } catch (err: any) {
+            alert(err.message || 'Failed to save bus route');
+        } finally {
+            setSubmittingRoute(false);
+        }
+    };
+
+    // Delete Bus Route
+    const handleDeleteRoute = async (routeId: string, routeNumber: string) => {
+        if (!confirm(`Are you sure you want to delete bus route ${routeNumber}? All stops associated with this route will be removed.`)) {
+            return;
+        }
+        try {
+            await api.delete(`/fees/bus-routes/${routeId}`);
+            alert(`Bus route ${routeNumber} deleted successfully.`);
+            await loadData();
+        } catch (err: any) {
+            alert(err.message || 'Failed to delete bus route');
+        }
+    };
+
+    // View Route Passengers
+    const handleViewPassengers = async (routeId: string) => {
+        try {
+            setLoadingPassengers(true);
+            setShowPassengersModal(true);
+            const res = await api.get<any>(`/fees/bus-routes/${routeId}/students`);
+            setRoutePassengersData(res);
+        } catch (err: any) {
+            alert(err.message || 'Failed to load route passengers');
+            setShowPassengersModal(false);
+        } finally {
+            setLoadingPassengers(false);
         }
     };
 
@@ -444,18 +593,6 @@ export default function FeeAdminDashboard() {
         }
     };
 
-    const handleActivateBusPass = async (studentId: string) => {
-        try {
-            await api.post(`/fees/bus-pass/activate/${studentId}`, {
-                academicYear: '2026-2027',
-            });
-            alert('Bus Pass successfully activated for this student!');
-            await loadData();
-        } catch (err: any) {
-            alert(err.message || 'Failed to activate bus pass');
-        }
-    };
-
     const exportToCSV = () => {
         if (!dues.length) {
             alert('No student dues records to export.');
@@ -504,7 +641,7 @@ export default function FeeAdminDashboard() {
         return (
             <div className="flex flex-col justify-center items-center py-28 space-y-3">
                 <Loader2 className="w-10 h-10 animate-spin text-blue-600" />
-                <p className="text-sm text-[hsl(var(--muted-foreground))]">Loading Institutional Fee Portal & Dues Ledgers...</p>
+                <p className="text-sm text-[hsl(var(--muted-foreground))]">Loading Institutional Fee Portal, Routes & Dues Ledgers...</p>
             </div>
         );
     }
@@ -516,13 +653,20 @@ export default function FeeAdminDashboard() {
                 <div>
                     <h2 className="text-2xl font-black tracking-tight text-gray-900 dark:text-gray-100 flex items-center gap-2.5">
                         <CreditCard className="w-7 h-7 text-blue-600" />
-                        Institutional Fee Administration & Dues Portal
+                        Institutional Fee Administration & Transit Portal
                     </h2>
                     <p className="text-xs sm:text-sm text-[hsl(var(--muted-foreground))] mt-1">
-                        4-Year B.Tech Accounting, Separate Bus Fee Allocation, Convener (Govt) vs. Donation Quota, and Automated Email Payment Receipts.
+                        4-Year B.Tech Accounting, Campus Bus Routes & Fleet Management, Separate Bus Fee Allocation, and Automated Payment Receipts.
                     </p>
                 </div>
                 <div className="flex items-center gap-2 flex-wrap">
+                    <Button
+                        onClick={openCreateRouteModal}
+                        className="gap-2 bg-indigo-600 hover:bg-indigo-700 text-white shadow-sm"
+                    >
+                        <Plus className="w-4 h-4" />
+                        New Bus Route
+                    </Button>
                     <Button
                         onClick={() => openAssignBusModal()}
                         className="gap-2 bg-amber-600 hover:bg-amber-700 text-white shadow-sm"
@@ -546,14 +690,6 @@ export default function FeeAdminDashboard() {
                     <Button onClick={() => setShowStructureModal(true)} variant="outline" className="gap-2">
                         <Plus className="w-4 h-4" />
                         New Fee Structure
-                    </Button>
-                    <Button
-                        onClick={() => setShowStaffModal(true)}
-                        variant="outline"
-                        className="gap-2 border-indigo-300 text-indigo-700 dark:text-indigo-300"
-                    >
-                        <Users className="w-4 h-4" />
-                        Staff Accounts
                     </Button>
                 </div>
             </div>
@@ -602,9 +738,9 @@ export default function FeeAdminDashboard() {
                     <CardContent className="p-4">
                         <div className="flex justify-between items-start">
                             <div>
-                                <p className="text-[11px] font-semibold uppercase tracking-wider text-amber-600 dark:text-amber-400">College Bus Commuters</p>
+                                <p className="text-[11px] font-semibold uppercase tracking-wider text-amber-600 dark:text-amber-400">Bus Commuters & Fleet</p>
                                 <h3 className="text-xl font-black text-gray-900 dark:text-gray-100 mt-1">
-                                    {overview?.busStats?.busCommutersCount || 0} Students
+                                    {busRoutes.length} Routes ({overview?.busStats?.busCommutersCount || 0} Commuters)
                                 </h3>
                                 <p className="text-[10px] text-amber-700 dark:text-amber-300 font-semibold mt-1">
                                     Bus Fees: ₹{(overview?.busStats?.totalBusFeeAllocated || 0).toLocaleString('en-IN')}
@@ -851,10 +987,14 @@ export default function FeeAdminDashboard() {
 
             {/* Main Tabs */}
             <Tabs defaultValue="dues" className="space-y-4">
-                <TabsList className="bg-gray-100 dark:bg-gray-800 p-1 rounded-xl">
+                <TabsList className="bg-gray-100 dark:bg-gray-800 p-1 rounded-xl flex-wrap">
                     <TabsTrigger value="dues" className="gap-2 text-xs font-semibold">
                         <Users className="w-4 h-4" />
                         Student Ledgers & Dues ({displayedDues.length})
+                    </TabsTrigger>
+                    <TabsTrigger value="transit" className="gap-2 text-xs font-semibold">
+                        <Bus className="w-4 h-4 text-amber-600" />
+                        Transit & Bus Routes ({busRoutes.length})
                     </TabsTrigger>
                     <TabsTrigger value="structures" className="gap-2 text-xs font-semibold">
                         <FileSpreadsheet className="w-4 h-4" />
@@ -1034,7 +1174,141 @@ export default function FeeAdminDashboard() {
                     </Card>
                 </TabsContent>
 
-                {/* ── TAB 2: Per-Year Fee Structures ── */}
+                {/* ── TAB 2: Transit & Bus Fleet Routes ── */}
+                <TabsContent value="transit" className="space-y-4">
+                    <div className="flex justify-between items-center flex-wrap gap-2">
+                        <div>
+                            <h3 className="text-base font-bold text-gray-900 dark:text-gray-100 flex items-center gap-2">
+                                <Bus className="w-5 h-5 text-amber-600" />
+                                Campus Bus Routes, Fleet & Stop Fee Management
+                            </h3>
+                            <p className="text-xs text-[hsl(var(--muted-foreground))]">
+                                Add and configure official VGNT transit routes, vehicle numbers, drivers, pickup stops, timings, and transportation fees across Hyderabad.
+                            </p>
+                        </div>
+                        <Button onClick={openCreateRouteModal} size="sm" className="gap-2 bg-indigo-600 hover:bg-indigo-700 text-white">
+                            <Plus className="w-4 h-4" />
+                            Add New Bus Route
+                        </Button>
+                    </div>
+
+                    <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+                        {busRoutes.map((route) => {
+                            const occupied = route.occupiedSeats || 0;
+                            const totalCap = route.totalCapacity || 50;
+                            const occupancyPercent = Math.min(100, Math.round((occupied / totalCap) * 100));
+
+                            return (
+                                <Card key={route.id} className="border-[hsl(var(--border))] hover:border-amber-400 transition shadow-xs flex flex-col justify-between">
+                                    <CardHeader className="pb-3">
+                                        <div className="flex justify-between items-start">
+                                            <Badge className="bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300 border border-amber-300 font-bold text-xs">
+                                                Route {route.routeNumber}
+                                            </Badge>
+                                            <Badge variant="outline" className="text-[11px] font-mono">
+                                                {route.vehicleNumber}
+                                            </Badge>
+                                        </div>
+                                        <CardTitle className="text-base font-bold mt-2">{route.routeName}</CardTitle>
+                                        <CardDescription className="text-xs flex items-center gap-1 mt-0.5">
+                                            <Navigation className="w-3 h-3 text-blue-600" />
+                                            {route.startingPoint} → {route.destination}
+                                        </CardDescription>
+                                    </CardHeader>
+                                    <CardContent className="space-y-3 pt-0">
+                                        {/* Driver Contact & Capacity */}
+                                        <div className="p-2.5 bg-gray-50 dark:bg-gray-800/50 rounded-xl space-y-2 text-xs">
+                                            <div className="flex justify-between items-center text-[11px]">
+                                                <span className="text-[hsl(var(--muted-foreground))]">Driver:</span>
+                                                <span className="font-semibold">{route.driverName || 'Designated Driver'}</span>
+                                            </div>
+                                            <div className="flex justify-between items-center text-[11px]">
+                                                <span className="text-[hsl(var(--muted-foreground))]">Contact:</span>
+                                                <span className="font-mono text-blue-600 flex items-center gap-1">
+                                                    <Phone className="w-3 h-3" /> {route.driverPhone || 'N/A'}
+                                                </span>
+                                            </div>
+                                            <div>
+                                                <div className="flex justify-between text-[11px] font-medium mb-1">
+                                                    <span>Seat Occupancy:</span>
+                                                    <span>{occupied} / {totalCap} ({occupancyPercent}%)</span>
+                                                </div>
+                                                <div className="w-full bg-gray-200 dark:bg-gray-700 rounded-full h-1.5 overflow-hidden">
+                                                    <div
+                                                        className={`h-1.5 rounded-full transition-all ${
+                                                            occupancyPercent >= 90 ? 'bg-red-500' : occupancyPercent >= 70 ? 'bg-amber-500' : 'bg-emerald-500'
+                                                        }`}
+                                                        style={{ width: `${occupancyPercent}%` }}
+                                                    />
+                                                </div>
+                                            </div>
+                                        </div>
+
+                                        {/* Stops preview */}
+                                        <div className="space-y-1">
+                                            <div className="text-[10px] font-semibold uppercase tracking-wider text-[hsl(var(--muted-foreground))]">
+                                                Scheduled Stops ({route.stops?.length || 0})
+                                            </div>
+                                            <div className="space-y-1 max-h-28 overflow-y-auto pr-1">
+                                                {route.stops?.map((stop: any) => (
+                                                    <div key={stop.id} className="flex justify-between items-center text-[11px] bg-white dark:bg-gray-900 p-1.5 rounded border border-gray-100 dark:border-gray-800">
+                                                        <span className="truncate max-w-[150px] font-medium">#{stop.stopOrder} {stop.stopName}</span>
+                                                        <div className="text-right flex items-center gap-2">
+                                                            <span className="text-[10px] text-[hsl(var(--muted-foreground))]">{stop.arrivalTime}</span>
+                                                            <span className="font-bold text-amber-700 dark:text-amber-300">₹{stop.pickupFee}</span>
+                                                        </div>
+                                                    </div>
+                                                ))}
+                                            </div>
+                                        </div>
+
+                                        {/* Actions */}
+                                        <div className="pt-2 border-t border-[hsl(var(--border))] flex items-center justify-between flex-wrap gap-1.5">
+                                            <Button
+                                                size="sm"
+                                                variant="outline"
+                                                onClick={() => openAssignBusModal(undefined, route.id)}
+                                                className="h-7 text-[11px] px-2 gap-1 border-amber-300 text-amber-700 hover:bg-amber-50"
+                                            >
+                                                <Plus className="w-3 h-3" /> Assign
+                                            </Button>
+                                            <Button
+                                                size="sm"
+                                                variant="outline"
+                                                onClick={() => handleViewPassengers(route.id)}
+                                                className="h-7 text-[11px] px-2 gap-1"
+                                            >
+                                                <UserCheck className="w-3 h-3" /> Passengers ({occupied})
+                                            </Button>
+                                            <div className="flex items-center gap-1">
+                                                <Button
+                                                    size="sm"
+                                                    variant="ghost"
+                                                    onClick={() => openEditRouteModal(route)}
+                                                    className="h-7 w-7 p-0"
+                                                    title="Edit Route & Stops"
+                                                >
+                                                    <Edit3 className="w-3.5 h-3.5" />
+                                                </Button>
+                                                <Button
+                                                    size="sm"
+                                                    variant="ghost"
+                                                    onClick={() => handleDeleteRoute(route.id, route.routeNumber)}
+                                                    className="h-7 w-7 p-0 text-red-500 hover:text-red-700"
+                                                    title="Delete Route"
+                                                >
+                                                    <Trash2 className="w-3.5 h-3.5" />
+                                                </Button>
+                                            </div>
+                                        </div>
+                                    </CardContent>
+                                </Card>
+                            );
+                        })}
+                    </div>
+                </TabsContent>
+
+                {/* ── TAB 3: Per-Year Fee Structures ── */}
                 <TabsContent value="structures" className="space-y-4">
                     <div className="flex justify-between items-center flex-wrap gap-2">
                         <div>
@@ -1114,7 +1388,7 @@ export default function FeeAdminDashboard() {
                     </div>
                 </TabsContent>
 
-                {/* ── TAB 3: Payment Reconciliation ── */}
+                {/* ── TAB 4: Payment Reconciliation ── */}
                 <TabsContent value="payments" className="space-y-4">
                     <Card className="border-[hsl(var(--border))] overflow-hidden">
                         <div className="overflow-x-auto">
@@ -1175,7 +1449,7 @@ export default function FeeAdminDashboard() {
                     </Card>
                 </TabsContent>
 
-                {/* ── TAB 4: Fee Staff Accounts ── */}
+                {/* ── TAB 5: Fee Staff Accounts ── */}
                 <TabsContent value="staff" className="space-y-4">
                     <div className="flex justify-between items-center flex-wrap gap-2">
                         <div>
@@ -1228,6 +1502,282 @@ export default function FeeAdminDashboard() {
                     </Card>
                 </TabsContent>
             </Tabs>
+
+            {/* Modal: Create or Edit Bus Route */}
+            <Dialog open={showRouteModal} onOpenChange={setShowRouteModal}>
+                <DialogContent className="sm:max-w-[620px] max-h-[85vh] overflow-y-auto">
+                    <DialogHeader>
+                        <DialogTitle className="flex items-center gap-2">
+                            <Bus className="w-5 h-5 text-indigo-600" />
+                            {isEditingRoute ? `Edit Bus Route ${routeForm.routeNumber}` : 'Add New Campus Bus Route'}
+                        </DialogTitle>
+                        <DialogDescription className="text-xs">
+                            Define bus route numbers, vehicle registration, driver contact, and scheduled pickup stops with fee rates.
+                        </DialogDescription>
+                    </DialogHeader>
+                    <form onSubmit={handleSaveRoute} className="space-y-4 pt-2">
+                        <div className="grid grid-cols-2 gap-3">
+                            <div>
+                                <label className="text-xs font-medium text-[hsl(var(--foreground))] block mb-1">
+                                    Route Number *
+                                </label>
+                                <Input
+                                    placeholder="e.g. R-06"
+                                    value={routeForm.routeNumber}
+                                    onChange={(e) => setRouteForm({ ...routeForm, routeNumber: e.target.value })}
+                                    required
+                                />
+                            </div>
+                            <div>
+                                <label className="text-xs font-medium text-[hsl(var(--foreground))] block mb-1">
+                                    Vehicle Registration No *
+                                </label>
+                                <Input
+                                    placeholder="e.g. TS 08 UB 9900"
+                                    value={routeForm.vehicleNumber}
+                                    onChange={(e) => setRouteForm({ ...routeForm, vehicleNumber: e.target.value })}
+                                    required
+                                />
+                            </div>
+                        </div>
+
+                        <div>
+                            <label className="text-xs font-medium text-[hsl(var(--foreground))] block mb-1">
+                                Route Name / Description *
+                            </label>
+                            <Input
+                                placeholder="e.g. Gachibowli - Hitec City - Mehdipatnam - VGNT Campus"
+                                value={routeForm.routeName}
+                                onChange={(e) => setRouteForm({ ...routeForm, routeName: e.target.value })}
+                                required
+                            />
+                        </div>
+
+                        <div className="grid grid-cols-2 gap-3">
+                            <div>
+                                <label className="text-xs font-medium text-[hsl(var(--foreground))] block mb-1">
+                                    Starting Point *
+                                </label>
+                                <Input
+                                    placeholder="e.g. Gachibowli Stadium"
+                                    value={routeForm.startingPoint}
+                                    onChange={(e) => setRouteForm({ ...routeForm, startingPoint: e.target.value })}
+                                    required
+                                />
+                            </div>
+                            <div>
+                                <label className="text-xs font-medium text-[hsl(var(--foreground))] block mb-1">
+                                    Destination
+                                </label>
+                                <Input
+                                    value={routeForm.destination}
+                                    onChange={(e) => setRouteForm({ ...routeForm, destination: e.target.value })}
+                                    required
+                                />
+                            </div>
+                        </div>
+
+                        <div className="grid grid-cols-3 gap-3">
+                            <div>
+                                <label className="text-xs font-medium text-[hsl(var(--foreground))] block mb-1">
+                                    Driver Name
+                                </label>
+                                <Input
+                                    placeholder="Driver name"
+                                    value={routeForm.driverName}
+                                    onChange={(e) => setRouteForm({ ...routeForm, driverName: e.target.value })}
+                                />
+                            </div>
+                            <div>
+                                <label className="text-xs font-medium text-[hsl(var(--foreground))] block mb-1">
+                                    Driver Phone
+                                </label>
+                                <Input
+                                    placeholder="+91 98480..."
+                                    value={routeForm.driverPhone}
+                                    onChange={(e) => setRouteForm({ ...routeForm, driverPhone: e.target.value })}
+                                />
+                            </div>
+                            <div>
+                                <label className="text-xs font-medium text-[hsl(var(--foreground))] block mb-1">
+                                    Total Seating Capacity
+                                </label>
+                                <Input
+                                    type="number"
+                                    value={routeForm.totalCapacity}
+                                    onChange={(e) => setRouteForm({ ...routeForm, totalCapacity: Number(e.target.value) })}
+                                />
+                            </div>
+                        </div>
+
+                        {/* Scheduled Stops List Editor */}
+                        <div className="border border-[hsl(var(--border))] p-3 rounded-xl space-y-3 bg-gray-50/50 dark:bg-gray-800/30">
+                            <div className="flex justify-between items-center">
+                                <span className="text-xs font-bold text-gray-900 dark:text-gray-100 flex items-center gap-1.5">
+                                    <MapPin className="w-3.5 h-3.5 text-amber-600" />
+                                    Route Pickup Stops & Fee Rates ({routeForm.stops.length})
+                                </span>
+                                <Button
+                                    type="button"
+                                    size="sm"
+                                    variant="outline"
+                                    onClick={handleAddStopToForm}
+                                    className="h-7 text-[11px] gap-1"
+                                >
+                                    <Plus className="w-3 h-3" /> Add Stop
+                                </Button>
+                            </div>
+
+                            <div className="space-y-2 max-h-52 overflow-y-auto pr-1">
+                                {routeForm.stops.map((stop, index) => (
+                                    <div key={index} className="flex items-center gap-2 bg-white dark:bg-gray-900 p-2 rounded-lg border border-[hsl(var(--border))] text-xs">
+                                        <span className="font-bold text-[hsl(var(--muted-foreground))] w-5 text-center">
+                                            #{index + 1}
+                                        </span>
+                                        <div className="flex-1">
+                                            <Input
+                                                placeholder="Stop Name (e.g. Kondapur X Roads)"
+                                                value={stop.stopName}
+                                                onChange={(e) => {
+                                                    const updated = [...routeForm.stops];
+                                                    updated[index].stopName = e.target.value;
+                                                    setRouteForm({ ...routeForm, stops: updated });
+                                                }}
+                                                className="h-8 text-xs"
+                                                required
+                                            />
+                                        </div>
+                                        <div className="w-24">
+                                            <Input
+                                                placeholder="07:30 AM"
+                                                value={stop.arrivalTime}
+                                                onChange={(e) => {
+                                                    const updated = [...routeForm.stops];
+                                                    updated[index].arrivalTime = e.target.value;
+                                                    setRouteForm({ ...routeForm, stops: updated });
+                                                }}
+                                                className="h-8 text-xs font-mono"
+                                            />
+                                        </div>
+                                        <div className="w-24">
+                                            <Input
+                                                type="number"
+                                                placeholder="Fee (₹)"
+                                                value={stop.pickupFee}
+                                                onChange={(e) => {
+                                                    const updated = [...routeForm.stops];
+                                                    updated[index].pickupFee = Number(e.target.value);
+                                                    setRouteForm({ ...routeForm, stops: updated });
+                                                }}
+                                                className="h-8 text-xs font-bold"
+                                            />
+                                        </div>
+                                        {routeForm.stops.length > 1 && (
+                                            <button
+                                                type="button"
+                                                onClick={() => handleRemoveStopFromForm(index)}
+                                                className="text-red-500 hover:text-red-700 p-1"
+                                            >
+                                                <X className="w-3.5 h-3.5" />
+                                            </button>
+                                        )}
+                                    </div>
+                                ))}
+                            </div>
+                        </div>
+
+                        <DialogFooter className="pt-3">
+                            <Button type="button" variant="ghost" onClick={() => setShowRouteModal(false)}>
+                                Cancel
+                            </Button>
+                            <Button type="submit" disabled={submittingRoute} className="bg-indigo-600 hover:bg-indigo-700 text-white">
+                                {submittingRoute ? <Loader2 className="w-4 h-4 animate-spin" /> : isEditingRoute ? 'Update Route' : 'Create Route'}
+                            </Button>
+                        </DialogFooter>
+                    </form>
+                </DialogContent>
+            </Dialog>
+
+            {/* Modal: View Route Passengers */}
+            <Dialog open={showPassengersModal} onOpenChange={setShowPassengersModal}>
+                <DialogContent className="sm:max-w-[650px] max-h-[80vh] overflow-y-auto">
+                    <DialogHeader>
+                        <DialogTitle className="flex items-center gap-2">
+                            <UserCheck className="w-5 h-5 text-emerald-600" />
+                            Route Passengers & Student Commuters ({routePassengersData?.studentCount || 0})
+                        </DialogTitle>
+                        <DialogDescription className="text-xs">
+                            Active students assigned to {routePassengersData?.route?.routeNumber}: {routePassengersData?.route?.routeName}
+                        </DialogDescription>
+                    </DialogHeader>
+
+                    {loadingPassengers ? (
+                        <div className="flex justify-center items-center py-12">
+                            <Loader2 className="w-7 h-7 animate-spin text-blue-600" />
+                        </div>
+                    ) : (
+                        <div className="space-y-3 pt-2">
+                            <div className="p-3 bg-amber-50 dark:bg-amber-950/40 rounded-xl border border-amber-200 text-xs flex justify-between items-center">
+                                <div>
+                                    <div className="font-bold text-amber-900 dark:text-amber-200">{routePassengersData?.route?.vehicleNumber}</div>
+                                    <div className="text-[11px] text-[hsl(var(--muted-foreground))]">Driver: {routePassengersData?.route?.driverName} ({routePassengersData?.route?.driverPhone})</div>
+                                </div>
+                                <Badge className="bg-amber-100 text-amber-800 border-amber-300 font-bold">
+                                    {routePassengersData?.studentCount || 0} / {routePassengersData?.route?.totalCapacity || 50} Seats
+                                </Badge>
+                            </div>
+
+                            <div className="overflow-x-auto max-h-72">
+                                <table className="w-full text-xs text-left">
+                                    <thead className="bg-gray-50 dark:bg-gray-800 text-[hsl(var(--muted-foreground))] font-semibold border-b">
+                                        <tr>
+                                            <th className="py-2 px-3">Student</th>
+                                            <th className="py-2 px-2">Branch</th>
+                                            <th className="py-2 px-2">Pickup Stop</th>
+                                            <th className="py-2 px-2">Bus Fee</th>
+                                            <th className="py-2 px-2">Pass Status</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody className="divide-y">
+                                        {routePassengersData?.students?.length === 0 ? (
+                                            <tr>
+                                                <td colSpan={5} className="py-8 text-center text-[hsl(var(--muted-foreground))]">
+                                                    No students assigned to this route yet. Click "Assign" to allocate students.
+                                                </td>
+                                            </tr>
+                                        ) : (
+                                            routePassengersData?.students?.map((s: any) => (
+                                                <tr key={s.id} className="hover:bg-gray-50 dark:hover:bg-gray-800/30">
+                                                    <td className="py-2 px-3">
+                                                        <div className="font-bold">{s.name}</div>
+                                                        <div className="text-[10px] font-mono text-blue-600">{s.rollNo}</div>
+                                                    </td>
+                                                    <td className="py-2 px-2">{s.department}</td>
+                                                    <td className="py-2 px-2 font-medium">{s.busStop}</td>
+                                                    <td className="py-2 px-2 font-bold text-amber-700">₹{s.busFee}</td>
+                                                    <td className="py-2 px-2">
+                                                        <Badge variant="outline" className={`text-[10px] ${
+                                                            s.busPassStatus === 'ACTIVE' ? 'border-emerald-300 text-emerald-700' : 'border-amber-300 text-amber-700'
+                                                        }`}>
+                                                            {s.busPassStatus}
+                                                        </Badge>
+                                                    </td>
+                                                </tr>
+                                            ))
+                                        )}
+                                    </tbody>
+                                </table>
+                            </div>
+
+                            <DialogFooter className="pt-2">
+                                <Button type="button" variant="outline" onClick={() => setShowPassengersModal(false)}>
+                                    Close
+                                </Button>
+                            </DialogFooter>
+                        </div>
+                    )}
+                </DialogContent>
+            </Dialog>
 
             {/* Modal: Assign Additional Bus Fee */}
             <Dialog open={showBusModal} onOpenChange={setShowBusModal}>
