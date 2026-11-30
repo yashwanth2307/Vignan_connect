@@ -168,6 +168,14 @@ export class PrismaService
       `CREATE UNIQUE INDEX IF NOT EXISTS "bus_passes_passNumber_key" ON "bus_passes"("passNumber");`,
       `CREATE UNIQUE INDEX IF NOT EXISTS "bus_passes_studentId_key" ON "bus_passes"("studentId");`,
       `CREATE UNIQUE INDEX IF NOT EXISTS "bus_passes_paymentId_key" ON "bus_passes"("paymentId");`,
+      `ALTER TABLE "students" ADD COLUMN IF NOT EXISTS "admissionQuota" TEXT NOT NULL DEFAULT 'CONVENER';`,
+      `ALTER TABLE "students" ADD COLUMN IF NOT EXISTS "govtReimbursementStatus" TEXT NOT NULL DEFAULT 'NA';`,
+      `ALTER TABLE "students" ADD COLUMN IF NOT EXISTS "govtReimbursementAmount" DOUBLE PRECISION NOT NULL DEFAULT 0.0;`,
+      `ALTER TABLE "fee_structures" ADD COLUMN IF NOT EXISTS "yearLevel" INTEGER NOT NULL DEFAULT 1;`,
+      `ALTER TABLE "fee_structures" ADD COLUMN IF NOT EXISTS "quota" TEXT NOT NULL DEFAULT 'ALL';`,
+      `ALTER TABLE "fee_dues" ADD COLUMN IF NOT EXISTS "yearLevel" INTEGER NOT NULL DEFAULT 1;`,
+      `ALTER TABLE "fee_dues" ADD COLUMN IF NOT EXISTS "govtDues" DOUBLE PRECISION NOT NULL DEFAULT 0.0;`,
+      `ALTER TABLE "fee_dues" ADD COLUMN IF NOT EXISTS "govtStatus" TEXT NOT NULL DEFAULT 'NA';`,
     ];
 
     for (const sql of ddlStatements) {
@@ -179,6 +187,71 @@ export class PrismaService
           console.warn('Schema bootstrap notice:', e?.message || e);
         }
       }
+    }
+
+    // Ensure default per-year fee structures exist
+    try {
+      const existingCount = await (this as any).feeStructure.count();
+      if (existingCount === 0) {
+        const defaultStructures = [
+          {
+            name: '1st Year B.Tech Academic Fee (Sem 1-2)',
+            yearLevel: 1,
+            academicYear: '2026-2027',
+            category: 'TUITION',
+            quota: 'ALL',
+            totalAmount: 95000,
+          },
+          {
+            name: '2nd Year B.Tech Academic Fee (Sem 3-4)',
+            yearLevel: 2,
+            academicYear: '2026-2027',
+            category: 'TUITION',
+            quota: 'ALL',
+            totalAmount: 85000,
+          },
+          {
+            name: '3rd Year B.Tech Academic Fee (Sem 5-6)',
+            yearLevel: 3,
+            academicYear: '2026-2027',
+            category: 'TUITION',
+            quota: 'ALL',
+            totalAmount: 85000,
+          },
+          {
+            name: '4th Year B.Tech Academic Fee (Sem 7-8)',
+            yearLevel: 4,
+            academicYear: '2026-2027',
+            category: 'TUITION',
+            quota: 'ALL',
+            totalAmount: 80000,
+          },
+          {
+            name: 'College Transit & Bus Fee (Annual)',
+            yearLevel: 0,
+            academicYear: '2026-2027',
+            category: 'TRANSPORT',
+            quota: 'ALL',
+            totalAmount: 18000,
+          },
+        ];
+
+        for (const st of defaultStructures) {
+          await (this as any).feeStructure.create({
+            data: {
+              ...st,
+              installments: {
+                create: [
+                  { installmentNumber: 1, dueDate: new Date('2026-08-30'), amount: Math.round(st.totalAmount / 2), lateFinePerDay: 50 },
+                  { installmentNumber: 2, dueDate: new Date('2027-01-30'), amount: st.totalAmount - Math.round(st.totalAmount / 2), lateFinePerDay: 50 },
+                ],
+              },
+            },
+          });
+        }
+      }
+    } catch (e: any) {
+      console.warn('Fee structures initial seed note:', e?.message || e);
     }
   }
 }

@@ -2,6 +2,9 @@ import {
   Controller,
   Get,
   Post,
+  Put,
+  Delete,
+  Patch,
   Body,
   Param,
   Query,
@@ -43,10 +46,24 @@ export class FeesController {
     return this.service.createStructure(body);
   }
 
+  @Put('structures/:id')
+  @Roles(UserRole.ADMIN, UserRole.FEE_ADMIN)
+  @ApiOperation({ summary: 'Update existing fee structure' })
+  updateStructure(@Param('id') id: string, @Body() body: any) {
+    return this.service.updateStructure(id, body);
+  }
+
+  @Delete('structures/:id')
+  @Roles(UserRole.ADMIN, UserRole.FEE_ADMIN)
+  @ApiOperation({ summary: 'Delete fee structure' })
+  deleteStructure(@Param('id') id: string) {
+    return this.service.deleteStructure(id);
+  }
+
   @Post('pay')
   @Roles(UserRole.STUDENT, UserRole.ADMIN, UserRole.FEE_ADMIN, UserRole.PARENT)
   @ApiOperation({ summary: 'Record fee payment with receipt generation and auto bus-pass activation' })
-  pay(@Body() body: { studentId: string; amountPaid: number; feeStructureId?: string; paymentMode?: string }) {
+  pay(@Body() body: { studentId: string; amountPaid: number; feeStructureId?: string; paymentMode?: string; transactionRef?: string }) {
     return this.service.recordPayment(body.studentId, body);
   }
 
@@ -73,22 +90,54 @@ export class FeesController {
     return this.service.activateBusPass(
       studentId,
       body.paymentId || 'MANUAL-CLEARANCE',
-      body.academicYear || '2024-2025',
+      body.academicYear || '2026-2027',
     );
   }
 
   @Get('admin/overview')
   @Roles(UserRole.ADMIN, UserRole.FEE_ADMIN, UserRole.HOD)
-  @ApiOperation({ summary: 'Fee collection analytics and balance summary' })
+  @ApiOperation({ summary: 'Fee collection analytics, year-wise breakdown, and quota summary' })
   getOverview() {
     return this.service.getAdminOverview();
   }
 
   @Get('admin/dues')
   @Roles(UserRole.ADMIN, UserRole.FEE_ADMIN)
-  @ApiOperation({ summary: 'Get student dues ledgers for fee administration' })
-  getAllDues(@Query() query: { search?: string; status?: string; departmentId?: string }) {
+  @ApiOperation({ summary: 'Get student dues ledgers with multi-filter (year, branch, section, quota, status)' })
+  getAllDues(
+    @Query() query: {
+      year?: string;
+      departmentId?: string;
+      sectionId?: string;
+      quota?: string;
+      status?: string;
+      search?: string;
+    },
+  ) {
     return this.service.getAllDues(query);
+  }
+
+  @Patch('admin/students/:studentId')
+  @Roles(UserRole.ADMIN, UserRole.FEE_ADMIN)
+  @ApiOperation({ summary: 'Update student fee profile, quota (Convener/Management), and dues' })
+  updateStudentFeeProfile(
+    @Param('studentId') studentId: string,
+    @Body() body: {
+      admissionQuota?: string;
+      govtReimbursementStatus?: string;
+      govtReimbursementAmount?: number;
+      totalFee?: number;
+      balanceDue?: number;
+    },
+  ) {
+    return this.service.updateStudentFeeProfile(studentId, body);
+  }
+
+  @Post('admin/sync-dues')
+  @Roles(UserRole.ADMIN, UserRole.FEE_ADMIN)
+  @ApiOperation({ summary: 'Sync fee dues for all students based on their promoted semester and year' })
+  syncDues(@Body() body: { academicYear?: string }) {
+    return this.service.syncPromotedStudentDues(body.academicYear || '2026-2027');
   }
 
   @Get('admin/payments')

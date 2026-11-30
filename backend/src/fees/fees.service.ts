@@ -1,6 +1,23 @@
 import { Injectable, NotFoundException, BadRequestException } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 
+function calculateStudentYear(student: { currentYear?: number | null; currentSemester?: number | null }): number {
+  if (student.currentSemester && student.currentSemester >= 1 && student.currentSemester <= 8) {
+    return Math.ceil(student.currentSemester / 2);
+  }
+  if (student.currentYear && student.currentYear >= 1 && student.currentYear <= 4) {
+    return student.currentYear;
+  }
+  return 1;
+}
+
+const DEFAULT_YEAR_FEES: Record<number, number> = {
+  1: 95000,
+  2: 85000,
+  3: 85000,
+  4: 80000,
+};
+
 @Injectable()
 export class FeesService {
   constructor(private prisma: PrismaService) {}
@@ -11,6 +28,7 @@ export class FeesService {
       where: { userId },
       include: {
         department: true,
+        section: true,
         feeDues: true,
         feePayments: { orderBy: { paidAt: 'desc' } },
       },
@@ -18,12 +36,18 @@ export class FeesService {
 
     if (!student) throw new NotFoundException('Student profile not found');
 
+    const yearLevel = calculateStudentYear(student);
+    const defaultTotal = DEFAULT_YEAR_FEES[yearLevel] || 85000;
+
     const activeDues = student.feeDues[0] || {
       academicYear: '2026-2027',
-      totalFee: 115000,
+      yearLevel,
+      totalFee: defaultTotal,
       amountPaid: 0,
-      balanceDue: 115000,
+      balanceDue: defaultTotal,
       status: 'DUE',
+      govtDues: (student as any).admissionQuota === 'CONVENER' ? 35000 : 0,
+      govtStatus: (student as any).govtReimbursementStatus || 'PENDING',
     };
 
     return {
@@ -31,21 +55,27 @@ export class FeesService {
         id: student.id,
         rollNo: student.rollNo,
         department: student.department.name,
+        section: student.section?.name,
+        yearLevel,
+        currentSemester: student.currentSemester,
+        admissionQuota: (student as any).admissionQuota || 'CONVENER',
+        govtReimbursementStatus: (student as any).govtReimbursementStatus || 'NA',
+        govtReimbursementAmount: (student as any).govtReimbursementAmount || 0,
       },
       dues: activeDues,
       paymentHistory: student.feePayments,
     };
   }
 
-  // ── Fee Structures ──
+  // ── Fee Structures (Year-wise & Quota-wise) ──
   async getStructures() {
-    return this.prisma.feeStructure.findMany({
+    return (this.prisma as any).feeStructure.findMany({
       include: {
         department: true,
         installments: { orderBy: { installmentNumber: 'asc' } },
         _count: { select: { payments: true } },
       },
-      orderBy: { createdAt: 'desc' },
+      orderBy: [{ yearLevel: 'asc' }, { createdAt: 'desc' }],
     });
   }
 
@@ -55,17 +85,21 @@ export class FeesService {
     academicYear: string;
     totalAmount: number;
     category?: string;
+    yearLevel?: number;
+    quota?: string;
     installments: Array<{ installmentNumber: number; dueDate: Date; amount: number; lateFinePerDay?: number }>;
   }) {
-    return this.prisma.feeStructure.create({
+    return (this.prisma as any).feeStructure.create({
       data: {
         name: data.name,
-        departmentId: data.departmentId,
-        academicYear: data.academicYear,
+        departmentId: data.departmentId || null,
+        academicYear: data.academicYear || '2026-2027',
         totalAmount: data.totalAmount,
         category: data.category || 'TUITION',
+        yearLevel: data.yearLevel !== undefined ? Number(data.yearLevel) : 1,
+        quota: data.quota || 'ALL',
         installments: {
-          create: data.installments.map((inst) => ({
+          create: (data.installments || []).map((inst) => ({
             installmentNumber: inst.installmentNumber,
             dueDate: new Date(inst.dueDate),
             amount: inst.amount,
@@ -73,8 +107,54 @@ export class FeesService {
           })),
         },
       },
-      include: { installments: true },
+      include: { installments: true, department: true },
     });
+  }
+
+  async updateStructure(id: string, data: {
+    name?: string;
+    departmentId?: string;
+    academicYear?: string;
+    totalAmount?: number;
+    category?: string;
+    yearLevel?: number;
+    quota?: string;
+    installments?: Array<{ installmentNumber: number; dueDate: Date; amount: number; lateFinePerDay?: number }>;
+  }) {
+    const existing = await (this.prisma as any).feeStructure.findUnique({ where: { id } });
+    if (!existing) throw new NotFoundException('Fee structure not found');
+
+    if (data.installments && data.installments.length > 0) {
+      await (this.prisma as any).feeInstallment.deleteMany({ where: { feeStructureId: id } });
+      await (this.prisma as any).feeInstallment.createMany({
+        data: data.installments.map((inst) => ({
+          feeStructureId: id,
+          installmentNumber: inst.installmentNumber,
+          dueDate: new Date(inst.dueDate),
+          amount: inst.amount,
+          lateFinePerDay: inst.lateFinePerDay || 0,
+        })),
+      });
+    }
+
+    return (this.prisma as any).feeStructure.update({
+      where: { id },
+      data: {
+        name: data.name ?? existing.name,
+        departmentId: data.departmentId !== undefined ? data.departmentId : existing.departmentId,
+        academicYear: data.academicYear ?? existing.academicYear,
+        totalAmount: data.totalAmount !== undefined ? Number(data.totalAmount) : existing.totalAmount,
+        category: data.category ?? existing.category,
+        yearLevel: data.yearLevel !== undefined ? Number(data.yearLevel) : existing.yearLevel,
+        quota: data.quota ?? existing.quota,
+      },
+      include: { installments: true, department: true },
+    });
+  }
+
+  async deleteStructure(id: string) {
+    await (this.prisma as any).feeInstallment.deleteMany({ where: { feeStructureId: id } });
+    return (this.prisma as any).feeStructure.delete({ where: { id } });
   }
 
   // ── Record Payment & Generate Receipt ──
@@ -96,8 +176,8 @@ export class FeesService {
     const payment = await this.prisma.feePayment.create({
       data: {
         studentId,
-        feeStructureId: data.feeStructureId,
-        amountPaid: data.amountPaid,
+        feeStructureId: data.feeStructureId || null,
+        amountPaid: Number(data.amountPaid),
         paymentMode: data.paymentMode || 'ONLINE',
         transactionRef: txRef,
         receiptNumber,
@@ -107,37 +187,53 @@ export class FeesService {
     });
 
     // Update dues ledger
-    const existingDues = await this.prisma.feeDues.findFirst({
+    const yearLevel = calculateStudentYear(student);
+    const existingDues = await (this.prisma as any).feeDues.findFirst({
       where: { studentId },
     });
 
     if (existingDues) {
-      const newPaid = existingDues.amountPaid + data.amountPaid;
+      const newPaid = existingDues.amountPaid + Number(data.amountPaid);
       const newBalance = Math.max(0, existingDues.totalFee - newPaid);
       const newStatus = newBalance === 0 ? 'PAID' : 'PARTIAL';
 
-      await this.prisma.feeDues.update({
+      await (this.prisma as any).feeDues.update({
         where: { id: existingDues.id },
         data: {
           amountPaid: newPaid,
           balanceDue: newBalance,
           status: newStatus,
+          yearLevel,
+        },
+      });
+    } else {
+      const defaultTotal = DEFAULT_YEAR_FEES[yearLevel] || 85000;
+      const newPaid = Number(data.amountPaid);
+      const newBalance = Math.max(0, defaultTotal - newPaid);
+      await (this.prisma as any).feeDues.create({
+        data: {
+          studentId,
+          academicYear: '2026-2027',
+          yearLevel,
+          totalFee: defaultTotal,
+          amountPaid: newPaid,
+          balanceDue: newBalance,
+          status: newBalance === 0 ? 'PAID' : (newPaid > 0 ? 'PARTIAL' : 'DUE'),
         },
       });
     }
 
-    // If payment is for Transport/Bus, automatically trigger bus-pass activation
+    // Bus Pass auto-activation if transport fee
     let activatedBusPass: any = null;
-    let feeCategory = data.paymentMode;
     if (data.feeStructureId) {
-      const fs = await this.prisma.feeStructure.findUnique({
+      const fs = await (this.prisma as any).feeStructure.findUnique({
         where: { id: data.feeStructureId },
       });
       if (fs?.category === 'TRANSPORT') {
         activatedBusPass = await this.activateBusPass(
           studentId,
           payment.id,
-          fs.academicYear || '2024-2025',
+          fs.academicYear || '2026-2027',
         );
       }
     }
@@ -148,7 +244,7 @@ export class FeesService {
     };
   }
 
-  // ── Automatic Bus Pass Activation on Verified Bus-Fee Clearance ──
+  // ── Bus Pass Activation ──
   async activateBusPass(studentId: string, paymentId: string, academicYear: string) {
     const student = await this.prisma.student.findUnique({
       where: { id: studentId },
@@ -156,14 +252,12 @@ export class FeesService {
     });
     if (!student) throw new NotFoundException('Student not found');
 
-    // Find a matching bus route or assign default route
     let route = await this.prisma.busRoute.findFirst({
       where: { isActive: true },
       include: { stops: { orderBy: { stopOrder: 'asc' } } },
     });
 
     if (!route) {
-      // Seed default institutional bus route if none exists
       route = await this.prisma.busRoute.create({
         data: {
           routeNumber: 'R-01',
@@ -190,14 +284,14 @@ export class FeesService {
     }
 
     const stop = route.stops[0];
-    const yearPart = academicYear.replace(/[^0-9]/g, '').slice(0, 4) || '2024';
+    const yearPart = academicYear.replace(/[^0-9]/g, '').slice(0, 4) || '2026';
     const passNumber = `BP-${yearPart}-${student.rollNo}`;
 
     const validFrom = new Date();
     const validUntil = new Date();
     validUntil.setFullYear(validUntil.getFullYear() + 1);
 
-    const busPass = await this.prisma.busPass.upsert({
+    return this.prisma.busPass.upsert({
       where: { studentId },
       create: {
         passNumber,
@@ -225,8 +319,6 @@ export class FeesService {
         busStop: true,
       },
     });
-
-    return busPass;
   }
 
   async getStudentBusPass(userId: string) {
@@ -281,59 +373,353 @@ export class FeesService {
     return payment;
   }
 
+  // ── Admin Comprehensive Overview (Year-wise, Quota-wise, Branch-wise) ──
   async getAdminOverview() {
     const payments = await this.prisma.feePayment.findMany({
       where: { status: 'SUCCESS' },
       select: { amountPaid: true, paymentMode: true, paidAt: true },
     });
-
     const totalCollected = payments.reduce((acc, p) => acc + p.amountPaid, 0);
 
-    const dues = await this.prisma.feeDues.findMany({
-      select: { totalFee: true, amountPaid: true, balanceDue: true, status: true },
+    const students = await this.prisma.student.findMany({
+      include: {
+        department: true,
+        feeDues: true,
+        feePayments: { where: { status: 'SUCCESS' }, select: { amountPaid: true } },
+      },
     });
 
-    const totalDues = dues.reduce((acc, d) => acc + d.balanceDue, 0);
+    const structures = await (this.prisma as any).feeStructure.findMany();
+    const structureMap: Record<number, number> = {};
+    for (const s of structures) {
+      if (s.yearLevel && s.category === 'TUITION') {
+        structureMap[s.yearLevel] = s.totalAmount;
+      }
+    }
+
+    const yearStats: Record<number, { studentCount: number; totalFee: number; collected: number; dues: number }> = {
+      1: { studentCount: 0, totalFee: 0, collected: 0, dues: 0 },
+      2: { studentCount: 0, totalFee: 0, collected: 0, dues: 0 },
+      3: { studentCount: 0, totalFee: 0, collected: 0, dues: 0 },
+      4: { studentCount: 0, totalFee: 0, collected: 0, dues: 0 },
+    };
+
+    const quotaStats = {
+      CONVENER: { studentCount: 0, totalFee: 0, collected: 0, dues: 0, govtReimbursementPending: 0 },
+      MANAGEMENT: { studentCount: 0, totalFee: 0, collected: 0, dues: 0 },
+    };
+
+    const branchStats: Record<string, { departmentId: string; name: string; code: string; studentCount: number; totalFee: number; collected: number; dues: number }> = {};
+
+    let totalDuesSum = 0;
+    let totalExpectedFee = 0;
+    let paidStudentsCount = 0;
+    let pendingStudentsCount = 0;
+
+    for (const st of students) {
+      const year = calculateStudentYear(st);
+      const quota = ((st as any).admissionQuota || 'CONVENER') as 'CONVENER' | 'MANAGEMENT';
+      const duesRow = st.feeDues[0];
+
+      const expectedFee = duesRow?.totalFee || structureMap[year] || DEFAULT_YEAR_FEES[year] || 85000;
+      const paid = duesRow?.amountPaid ?? st.feePayments.reduce((acc, p) => acc + p.amountPaid, 0);
+      const balance = Math.max(0, expectedFee - paid);
+
+      totalExpectedFee += expectedFee;
+      totalDuesSum += balance;
+
+      if (balance === 0) paidStudentsCount++;
+      else pendingStudentsCount++;
+
+      // Year stats
+      if (yearStats[year]) {
+        yearStats[year].studentCount++;
+        yearStats[year].totalFee += expectedFee;
+        yearStats[year].collected += paid;
+        yearStats[year].dues += balance;
+      }
+
+      // Quota stats
+      if (quotaStats[quota]) {
+        quotaStats[quota].studentCount++;
+        quotaStats[quota].totalFee += expectedFee;
+        quotaStats[quota].collected += paid;
+        quotaStats[quota].dues += balance;
+      }
+      if (quota === 'CONVENER') {
+        const govtReimb = (st as any).govtReimbursementAmount || 35000;
+        const govtStatus = (st as any).govtReimbursementStatus || 'PENDING';
+        if (govtStatus !== 'RELEASED') {
+          quotaStats.CONVENER.govtReimbursementPending += govtReimb;
+        }
+      }
+
+      // Branch stats
+      const dept = st.department;
+      if (dept) {
+        if (!branchStats[dept.id]) {
+          branchStats[dept.id] = {
+            departmentId: dept.id,
+            name: dept.name,
+            code: dept.code,
+            studentCount: 0,
+            totalFee: 0,
+            collected: 0,
+            dues: 0,
+          };
+        }
+        branchStats[dept.id].studentCount++;
+        branchStats[dept.id].totalFee += expectedFee;
+        branchStats[dept.id].collected += paid;
+        branchStats[dept.id].dues += balance;
+      }
+    }
 
     return {
       totalCollected,
-      totalDues,
-      paidStudentsCount: dues.filter((d) => d.status === 'PAID').length,
-      pendingStudentsCount: dues.filter((d) => d.status !== 'PAID').length,
+      totalDues: totalDuesSum,
+      totalExpectedFee,
+      totalStudents: students.length,
+      paidStudentsCount,
+      pendingStudentsCount,
       recentTransactionsCount: payments.length,
+      byYear: yearStats,
+      byQuota: quotaStats,
+      byDepartment: Object.values(branchStats),
     };
   }
 
-  // ── All Dues Ledgers for Fee Admin ──
-  async getAllDues(query?: { search?: string; status?: string; departmentId?: string }) {
-    const where: any = {};
-    if (query?.status) where.status = query.status;
-    if (query?.departmentId) where.student = { departmentId: query.departmentId };
-
+  // ── All Dues Ledgers with Multi-dimensional Filters ──
+  async getAllDues(query?: {
+    year?: string | number;
+    departmentId?: string;
+    sectionId?: string;
+    quota?: string;
+    status?: string;
+    search?: string;
+  }) {
+    const studentWhere: any = {};
+    if (query?.departmentId && query.departmentId !== 'ALL') {
+      studentWhere.departmentId = query.departmentId;
+    }
+    if (query?.sectionId && query.sectionId !== 'ALL') {
+      studentWhere.sectionId = query.sectionId;
+    }
+    if (query?.quota && query.quota !== 'ALL') {
+      studentWhere.admissionQuota = query.quota;
+    }
     if (query?.search) {
-      where.student = {
-        ...(where.student || {}),
-        OR: [
-          { rollNo: { contains: query.search, mode: 'insensitive' } },
-          { user: { name: { contains: query.search, mode: 'insensitive' } } },
-        ],
-      };
+      studentWhere.OR = [
+        { rollNo: { contains: query.search, mode: 'insensitive' } },
+        { user: { name: { contains: query.search, mode: 'insensitive' } } },
+      ];
     }
 
-    return this.prisma.feeDues.findMany({
-      where,
+    const students = await this.prisma.student.findMany({
+      where: studentWhere,
       include: {
-        student: {
-          include: {
-            user: { select: { name: true, email: true } },
-            department: true,
-            section: true,
-          },
-        },
+        user: { select: { id: true, name: true, email: true, phone: true } },
+        department: true,
+        section: true,
+        feeDues: true,
+        feePayments: { orderBy: { paidAt: 'desc' } },
       },
-      orderBy: { balanceDue: 'desc' },
-      take: 100,
+      orderBy: { rollNo: 'asc' },
+      take: 200,
     });
+
+    const structures = await (this.prisma as any).feeStructure.findMany();
+    const structureMap: Record<number, number> = {};
+    for (const s of structures) {
+      if (s.yearLevel && s.category === 'TUITION') {
+        structureMap[s.yearLevel] = s.totalAmount;
+      }
+    }
+
+    const targetYear = query?.year && query.year !== 'ALL' ? Number(query.year) : null;
+    const targetStatus = query?.status && query.status !== 'ALL' ? query.status : null;
+
+    const ledgers: any[] = [];
+
+    for (const st of students) {
+      const yearLevel = calculateStudentYear(st);
+      if (targetYear && yearLevel !== targetYear) {
+        continue;
+      }
+
+      const duesRow = st.feeDues[0];
+      const totalFee = duesRow?.totalFee || structureMap[yearLevel] || DEFAULT_YEAR_FEES[yearLevel] || 85000;
+      const amountPaid = duesRow?.amountPaid ?? st.feePayments.filter((p) => p.status === 'SUCCESS').reduce((acc, p) => acc + p.amountPaid, 0);
+      const balanceDue = Math.max(0, totalFee - amountPaid);
+
+      let status = 'DUE';
+      if (balanceDue === 0) status = 'PAID';
+      else if (amountPaid > 0) status = 'PARTIAL';
+      else status = 'DUE';
+
+      if (targetStatus && status !== targetStatus) {
+        continue;
+      }
+
+      const quota = (st as any).admissionQuota || 'CONVENER';
+      const govtStatus = (st as any).govtReimbursementStatus || (quota === 'CONVENER' ? 'PENDING' : 'NA');
+      const govtAmount = (st as any).govtReimbursementAmount || (quota === 'CONVENER' ? 35000 : 0);
+
+      ledgers.push({
+        id: duesRow?.id || `computed-${st.id}`,
+        studentId: st.id,
+        academicYear: duesRow?.academicYear || '2026-2027',
+        yearLevel,
+        totalFee,
+        amountPaid,
+        balanceDue,
+        status,
+        quota,
+        govtStatus,
+        govtAmount,
+        student: {
+          id: st.id,
+          rollNo: st.rollNo,
+          currentYear: st.currentYear,
+          currentSemester: st.currentSemester,
+          admissionQuota: quota,
+          govtReimbursementStatus: govtStatus,
+          govtReimbursementAmount: govtAmount,
+          user: st.user,
+          department: st.department,
+          section: st.section,
+        },
+        paymentsCount: st.feePayments.length,
+        lastPayment: st.feePayments[0] || null,
+      });
+    }
+
+    return ledgers;
+  }
+
+  // ── Update Student Fee Profile & Quota ──
+  async updateStudentFeeProfile(studentId: string, data: {
+    admissionQuota?: string;
+    govtReimbursementStatus?: string;
+    govtReimbursementAmount?: number;
+    totalFee?: number;
+    balanceDue?: number;
+  }) {
+    const student = await this.prisma.student.findUnique({
+      where: { id: studentId },
+      include: { feeDues: true },
+    });
+    if (!student) throw new NotFoundException('Student not found');
+
+    // Update student fields
+    await (this.prisma as any).student.update({
+      where: { id: studentId },
+      data: {
+        admissionQuota: data.admissionQuota !== undefined ? data.admissionQuota : (student as any).admissionQuota,
+        govtReimbursementStatus: data.govtReimbursementStatus !== undefined ? data.govtReimbursementStatus : (student as any).govtReimbursementStatus,
+        govtReimbursementAmount: data.govtReimbursementAmount !== undefined ? Number(data.govtReimbursementAmount) : (student as any).govtReimbursementAmount,
+      },
+    });
+
+    // Update dues if totalFee or balanceDue is provided
+    const yearLevel = calculateStudentYear(student);
+    const existingDues = student.feeDues[0];
+
+    if (existingDues) {
+      const newTotal = data.totalFee !== undefined ? Number(data.totalFee) : existingDues.totalFee;
+      const newBalance = data.balanceDue !== undefined ? Number(data.balanceDue) : Math.max(0, newTotal - existingDues.amountPaid);
+      const newStatus = newBalance === 0 ? 'PAID' : (existingDues.amountPaid > 0 ? 'PARTIAL' : 'DUE');
+
+      await (this.prisma as any).feeDues.update({
+        where: { id: existingDues.id },
+        data: {
+          totalFee: newTotal,
+          balanceDue: newBalance,
+          status: newStatus,
+          yearLevel,
+          govtDues: data.govtReimbursementAmount !== undefined ? Number(data.govtReimbursementAmount) : (existingDues as any).govtDues,
+          govtStatus: data.govtReimbursementStatus || (existingDues as any).govtStatus,
+        },
+      });
+    } else {
+      const newTotal = data.totalFee !== undefined ? Number(data.totalFee) : (DEFAULT_YEAR_FEES[yearLevel] || 85000);
+      const newBalance = data.balanceDue !== undefined ? Number(data.balanceDue) : newTotal;
+
+      await (this.prisma as any).feeDues.create({
+        data: {
+          studentId,
+          academicYear: '2026-2027',
+          yearLevel,
+          totalFee: newTotal,
+          amountPaid: 0,
+          balanceDue: newBalance,
+          status: 'DUE',
+          govtDues: data.govtReimbursementAmount !== undefined ? Number(data.govtReimbursementAmount) : 0,
+          govtStatus: data.govtReimbursementStatus || 'NA',
+        },
+      });
+    }
+
+    return { success: true, message: 'Student fee profile and quota updated successfully' };
+  }
+
+  // ── Auto-Sync Promoted Students with Annual Fee Structure ──
+  async syncPromotedStudentDues(academicYear: string = '2026-2027') {
+    const students = await this.prisma.student.findMany({
+      include: {
+        feeDues: true,
+        feePayments: { where: { status: 'SUCCESS' } },
+      },
+    });
+
+    const structures = await (this.prisma as any).feeStructure.findMany();
+    const structureMap: Record<number, number> = {};
+    for (const s of structures) {
+      if (s.yearLevel && s.category === 'TUITION') {
+        structureMap[s.yearLevel] = s.totalAmount;
+      }
+    }
+
+    let syncedCount = 0;
+
+    for (const st of students) {
+      const yearLevel = calculateStudentYear(st);
+      const standardFee = structureMap[yearLevel] || DEFAULT_YEAR_FEES[yearLevel] || 85000;
+      const totalPaid = st.feePayments.reduce((acc, p) => acc + p.amountPaid, 0);
+      const balance = Math.max(0, standardFee - totalPaid);
+      const status = balance === 0 ? 'PAID' : (totalPaid > 0 ? 'PARTIAL' : 'DUE');
+
+      const existing = st.feeDues.find((d) => d.academicYear === academicYear);
+      if (existing) {
+        await (this.prisma as any).feeDues.update({
+          where: { id: existing.id },
+          data: {
+            yearLevel,
+            totalFee: standardFee,
+            amountPaid: totalPaid,
+            balanceDue: balance,
+            status,
+          },
+        });
+      } else {
+        await (this.prisma as any).feeDues.create({
+          data: {
+            studentId: st.id,
+            academicYear,
+            yearLevel,
+            totalFee: standardFee,
+            amountPaid: totalPaid,
+            balanceDue: balance,
+            status,
+            govtDues: (st as any).admissionQuota === 'CONVENER' ? 35000 : 0,
+            govtStatus: (st as any).govtReimbursementStatus || 'PENDING',
+          },
+        });
+      }
+      syncedCount++;
+    }
+
+    return { syncedCount, academicYear };
   }
 
   // ── Recent Payments List for Fee Admin ──

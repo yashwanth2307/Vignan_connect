@@ -253,6 +253,9 @@ model Student {
   bloodGroup      String?
   aadharNumber    String?
   admissionType   String     @default("REGULAR") // REGULAR|LATERAL
+  admissionQuota  String     @default("CONVENER") // CONVENER, MANAGEMENT
+  govtReimbursementStatus String @default("NA") // NA, PENDING, APPROVED, RELEASED
+  govtReimbursementAmount Float  @default(0.0)
   category        String? // OC|BC|SC|ST|EWS
   religion        String?
   nationality     String     @default("Indian")
@@ -1709,6 +1712,8 @@ model FeeStructure {
   academicYear String
   totalAmount  Float
   category     String           @default("TUITION") // TUITION, TRANSPORT, HOSTEL, EXAM, OTHER
+  yearLevel    Int              @default(1) // 1, 2, 3, 4 (1st Year, 2nd Year, 3rd Year, 4th Year)
+  quota        String           @default("ALL") // ALL, CONVENER, MANAGEMENT
   isActive     Boolean          @default(true)
   installments FeeInstallment[]
   payments     FeePayment[]
@@ -1757,10 +1762,13 @@ model FeeDues {
   studentId    String
   student      Student  @relation(fields: [studentId], references: [id])
   academicYear String
+  yearLevel    Int      @default(1) // 1, 2, 3, 4
   totalFee     Float
   amountPaid   Float    @default(0.0)
   balanceDue   Float
   status       String   @default("DUE") // PAID, PARTIAL, DUE, OVERDUE
+  govtDues     Float    @default(0.0) // Government reimbursement portion for Convener Quota
+  govtStatus   String   @default("NA") // PENDING, APPROVED, RELEASED, NA
 
   updatedAt DateTime @updatedAt
 

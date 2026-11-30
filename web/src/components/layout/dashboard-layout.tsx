@@ -143,9 +143,7 @@ const studentNav: NavItem[] = [
 
 const feeAdminNav: NavItem[] = [
     { label: 'Fee Administration', href: '/dashboard/fee-admin', icon: CreditCard },
-    { label: 'Fee Structures', href: '/dashboard/fees', icon: FileSpreadsheet },
-    { label: 'Student Ledgers & Dues', href: '/dashboard/fees', icon: Users },
-    { label: 'AI Campus Assistant', href: '/dashboard/ai-assistant', icon: Bot, badge: 'AI' },
+    { label: 'Fee Structures & Ledgers', href: '/dashboard/fee-admin', icon: FileSpreadsheet },
 ];
 
 const libraryAdminNav: NavItem[] = [
@@ -384,13 +382,15 @@ export function DashboardLayout({ children }: { children: React.ReactNode }) {
                         </div>
                     </div>
                     <div className="flex items-center gap-2">
-                        <Link
-                            href="/dashboard/ai-assistant"
-                            className="hidden sm:flex items-center gap-2 px-3 py-1.5 text-xs font-semibold rounded-lg bg-indigo-50 dark:bg-indigo-950/40 text-indigo-600 dark:text-indigo-400 border border-indigo-200 dark:border-indigo-800 hover:bg-indigo-100 transition-colors shadow-xs"
-                        >
-                            <Bot className="w-4 h-4 text-indigo-500 animate-pulse" />
-                            <span>AI Campus Assistant</span>
-                        </Link>
+                        {user?.role !== 'FEE_ADMIN' && (
+                            <Link
+                                href="/dashboard/ai-assistant"
+                                className="hidden sm:flex items-center gap-2 px-3 py-1.5 text-xs font-semibold rounded-lg bg-indigo-50 dark:bg-indigo-950/40 text-indigo-600 dark:text-indigo-400 border border-indigo-200 dark:border-indigo-800 hover:bg-indigo-100 transition-colors shadow-xs"
+                            >
+                                <Bot className="w-4 h-4 text-indigo-500 animate-pulse" />
+                                <span>AI Campus Assistant</span>
+                            </Link>
+                        )}
                         <Link
                             href="/dashboard/admin/announcements"
                             className="p-2 rounded-lg text-[hsl(var(--muted-foreground))] hover:bg-[hsl(var(--accent))] hover:text-[hsl(var(--foreground))] transition-colors relative"

@@ -508,11 +508,7 @@ export default function LandingPage() {
             <span className="font-bold text-lg">Vignan Institute of Technology & Science</span>
           </div>
           <div className="flex items-center gap-4 text-xs text-[hsl(var(--muted-foreground))] flex-wrap justify-center">
-            <Link href="/login" className="hover:text-blue-600 transition">Campus Portal</Link>
-            <span>•</span>
-            <Link href="/login/fee-admin" className="hover:text-blue-600 transition font-medium">Fee Admin Login</Link>
-            <span>•</span>
-            <Link href="/login/library-admin" className="hover:text-blue-600 transition font-medium">Library Admin Login</Link>
+            <Link href="/login" className="hover:text-blue-600 transition font-medium">Campus Portal Login</Link>
             <span>•</span>
             <Link href="/admissions" className="hover:text-blue-600 transition">Admissions</Link>
             <span>•</span>
