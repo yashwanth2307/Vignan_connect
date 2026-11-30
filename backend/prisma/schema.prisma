@@ -256,6 +256,10 @@ model Student {
   admissionQuota  String     @default("CONVENER") // CONVENER, MANAGEMENT
   govtReimbursementStatus String @default("NA") // NA, PENDING, APPROVED, RELEASED
   govtReimbursementAmount Float  @default(0.0)
+  usesBus         Boolean    @default(false)
+  busRouteId      String?
+  busStopId       String?
+  busFee          Float      @default(0.0)
   category        String? // OC|BC|SC|ST|EWS
   religion        String?
   nationality     String     @default("Indian")
@@ -1769,6 +1773,8 @@ model FeeDues {
   status       String   @default("DUE") // PAID, PARTIAL, DUE, OVERDUE
   govtDues     Float    @default(0.0) // Government reimbursement portion for Convener Quota
   govtStatus   String   @default("NA") // PENDING, APPROVED, RELEASED, NA
+  busFee       Float    @default(0.0) // Additional bus transportation fee
+  busPassStatus String  @default("INACTIVE") // INACTIVE, ACTIVE, PENDING_PAYMENT
 
   updatedAt DateTime @updatedAt
 

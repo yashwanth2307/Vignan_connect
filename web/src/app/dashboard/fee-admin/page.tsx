@@ -30,6 +30,9 @@ import {
     ShieldAlert,
     Building,
     Check,
+    Mail,
+    MapPin,
+    X,
 } from 'lucide-react';
 import api from '@/lib/api';
 
@@ -40,6 +43,7 @@ export default function FeeAdminDashboard() {
     const [structures, setStructures] = useState<any[]>([]);
     const [staffList, setStaffList] = useState<any[]>([]);
     const [departments, setDepartments] = useState<any[]>([]);
+    const [busRoutes, setBusRoutes] = useState<any[]>([]);
     const [loading, setLoading] = useState(true);
     const [syncing, setSyncing] = useState(false);
 
@@ -48,6 +52,7 @@ export default function FeeAdminDashboard() {
     const [branchFilter, setBranchFilter] = useState('ALL'); // Department ID or ALL
     const [sectionFilter, setSectionFilter] = useState('ALL'); // ALL, Sec A, Sec B, Sec C, etc.
     const [quotaFilter, setQuotaFilter] = useState('ALL'); // ALL, CONVENER, MANAGEMENT
+    const [transitFilter, setTransitFilter] = useState('ALL'); // ALL, BUS_ONLY, NO_BUS
     const [statusFilter, setStatusFilter] = useState('ALL'); // ALL, DUE, PARTIAL, PAID
     const [searchQuery, setSearchQuery] = useState('');
 
@@ -67,6 +72,7 @@ export default function FeeAdminDashboard() {
         studentId: '',
         studentRoll: '',
         studentName: '',
+        studentEmail: '',
         amountPaid: '',
         paymentMode: 'ONLINE',
         feeStructureId: '',
@@ -105,6 +111,19 @@ export default function FeeAdminDashboard() {
     });
     const [submittingStudentProfile, setSubmittingStudentProfile] = useState(false);
 
+    // Modal state for assigning separate bus fee to students
+    const [showBusModal, setShowBusModal] = useState(false);
+    const [busForm, setBusForm] = useState({
+        studentId: '',
+        studentRoll: '',
+        studentName: '',
+        busRouteId: '',
+        busStopId: '',
+        busFeeAmount: '18000',
+        academicYear: '2026-2027',
+    });
+    const [submittingBusFee, setSubmittingBusFee] = useState(false);
+
     const loadData = async () => {
         try {
             setLoading(true);
@@ -113,16 +132,18 @@ export default function FeeAdminDashboard() {
             if (branchFilter !== 'ALL') queryParams.append('departmentId', branchFilter);
             if (sectionFilter !== 'ALL') queryParams.append('sectionId', sectionFilter);
             if (quotaFilter !== 'ALL') queryParams.append('quota', quotaFilter);
+            if (transitFilter !== 'ALL') queryParams.append('transit', transitFilter);
             if (statusFilter !== 'ALL') queryParams.append('status', statusFilter);
             if (searchQuery.trim()) queryParams.append('search', searchQuery.trim());
 
-            const [overviewRes, duesRes, paymentsRes, structuresRes, staffRes, deptsRes] = await Promise.all([
+            const [overviewRes, duesRes, paymentsRes, structuresRes, staffRes, deptsRes, routesRes] = await Promise.all([
                 api.get<any>('/fees/admin/overview').catch(() => null),
                 api.get<any[]>(`/fees/admin/dues?${queryParams.toString()}`).catch(() => []),
                 api.get<any[]>('/fees/admin/payments').catch(() => []),
                 api.get<any[]>('/fees/structures').catch(() => []),
                 api.get<any[]>('/users?role=FEE_ADMIN').catch(() => []),
                 api.get<any[]>('/departments').catch(() => []),
+                api.get<any[]>('/fees/bus-routes').catch(() => []),
             ]);
 
             setOverview(overviewRes);
@@ -131,6 +152,7 @@ export default function FeeAdminDashboard() {
             setStructures(structuresRes || []);
             setStaffList(staffRes || []);
             setDepartments(deptsRes || []);
+            setBusRoutes(routesRes || []);
         } catch (err) {
             console.error('Failed to load fee admin data:', err);
         } finally {
@@ -140,7 +162,7 @@ export default function FeeAdminDashboard() {
 
     useEffect(() => {
         loadData();
-    }, [yearFilter, branchFilter, sectionFilter, quotaFilter, statusFilter]);
+    }, [yearFilter, branchFilter, sectionFilter, quotaFilter, transitFilter, statusFilter]);
 
     // Handle Search with debounce or Enter
     const handleSearch = (e: React.FormEvent) => {
@@ -186,11 +208,12 @@ export default function FeeAdminDashboard() {
         }
     };
 
+    // Record fee payment with automatic email receipt dispatch
     const handleRecordPayment = async (e: React.FormEvent) => {
         e.preventDefault();
         try {
             setSubmittingPayment(true);
-            await api.post('/fees/pay', {
+            const res = await api.post<{ payment: any; receiptNumber: string; emailSentTo?: string }>('/fees/pay', {
                 studentId: recordForm.studentId,
                 amountPaid: Number(recordForm.amountPaid),
                 paymentMode: recordForm.paymentMode,
@@ -202,13 +225,14 @@ export default function FeeAdminDashboard() {
                 studentId: '',
                 studentRoll: '',
                 studentName: '',
+                studentEmail: '',
                 amountPaid: '',
                 paymentMode: 'ONLINE',
                 feeStructureId: '',
                 transactionRef: '',
             });
             await loadData();
-            alert('Payment recorded successfully! Student ledger and receipts updated.');
+            alert(`Payment recorded successfully!\nReceipt: ${res.receiptNumber}\nAn official payment receipt has been emailed to ${res.emailSentTo || 'the student'}.`);
         } catch (err: any) {
             alert(err.message || 'Failed to record payment');
         } finally {
@@ -221,6 +245,7 @@ export default function FeeAdminDashboard() {
             studentId: item.studentId,
             studentRoll: item.student?.rollNo || '',
             studentName: item.student?.user?.name || '',
+            studentEmail: item.student?.user?.email || '',
             amountPaid: item.balanceDue > 0 ? String(item.balanceDue) : '',
             paymentMode: 'ONLINE',
             feeStructureId: '',
@@ -260,6 +285,72 @@ export default function FeeAdminDashboard() {
             alert(err.message || 'Failed to update student profile');
         } finally {
             setSubmittingStudentProfile(false);
+        }
+    };
+
+    // Open Assign Bus Fee Modal
+    const openAssignBusModal = (student?: any) => {
+        if (student) {
+            setBusForm({
+                studentId: student.studentId || student.id,
+                studentRoll: student.student?.rollNo || student.rollNo || '',
+                studentName: student.student?.user?.name || student.user?.name || '',
+                busRouteId: student.busRouteId || (busRoutes[0]?.id || ''),
+                busStopId: student.busStopId || '',
+                busFeeAmount: String(student.busFee || 18000),
+                academicYear: '2026-2027',
+            });
+        } else {
+            setBusForm({
+                studentId: '',
+                studentRoll: '',
+                studentName: '',
+                busRouteId: busRoutes[0]?.id || '',
+                busStopId: '',
+                busFeeAmount: '18000',
+                academicYear: '2026-2027',
+            });
+        }
+        setShowBusModal(true);
+    };
+
+    // Handle Assigning Bus Fee
+    const handleAssignBusFee = async (e: React.FormEvent) => {
+        e.preventDefault();
+        if (!busForm.studentId) {
+            alert('Please select a student.');
+            return;
+        }
+        try {
+            setSubmittingBusFee(true);
+            const res = await api.post<{ success: boolean; message: string }>('/fees/admin/assign-bus-fee', {
+                studentIds: [busForm.studentId],
+                busRouteId: busForm.busRouteId || undefined,
+                busStopId: busForm.busStopId || undefined,
+                busFeeAmount: Number(busForm.busFeeAmount),
+                academicYear: busForm.academicYear,
+            });
+            setShowBusModal(false);
+            await loadData();
+            alert(res.message || 'Bus transportation fee assigned successfully! Student dues updated.');
+        } catch (err: any) {
+            alert(err.message || 'Failed to assign bus fee');
+        } finally {
+            setSubmittingBusFee(false);
+        }
+    };
+
+    // Handle Removing Bus Fee
+    const handleRemoveBusFee = async (studentId: string) => {
+        if (!confirm('Are you sure you want to remove the bus transit fee for this student? Their dues will be adjusted and bus pass cancelled.')) {
+            return;
+        }
+        try {
+            await api.delete(`/fees/admin/remove-bus-fee/${studentId}`);
+            await loadData();
+            alert('Bus transit fee removed and dues adjusted successfully.');
+        } catch (err: any) {
+            alert(err.message || 'Failed to remove bus fee');
         }
     };
 
@@ -370,7 +461,7 @@ export default function FeeAdminDashboard() {
             alert('No student dues records to export.');
             return;
         }
-        const headers = ['Roll No', 'Name', 'Year', 'Semester', 'Branch', 'Section', 'Admission Quota', 'Govt Reimbursement Status', 'Govt Share', 'Total Fee', 'Amount Paid', 'Balance Due', 'Status'];
+        const headers = ['Roll No', 'Name', 'Year', 'Semester', 'Branch', 'Section', 'Admission Quota', 'Bus Commuter', 'Bus Fee', 'Govt Share', 'Total Fee', 'Amount Paid', 'Balance Due', 'Status'];
         const rows = dues.map((d) => [
             d.student?.rollNo || '',
             `"${d.student?.user?.name || ''}"`,
@@ -379,7 +470,8 @@ export default function FeeAdminDashboard() {
             d.student?.department?.code || '',
             d.student?.section?.name || '',
             d.quota || 'CONVENER',
-            d.govtStatus || 'NA',
+            d.usesBus ? 'YES' : 'NO',
+            d.busFee || 0,
             d.govtAmount || 0,
             d.totalFee || 0,
             d.amountPaid || 0,
@@ -427,10 +519,17 @@ export default function FeeAdminDashboard() {
                         Institutional Fee Administration & Dues Portal
                     </h2>
                     <p className="text-xs sm:text-sm text-[hsl(var(--muted-foreground))] mt-1">
-                        4-Year B.Tech Fee Management, Semester Promotion Auto-Sync, Convener (Govt) vs. Donation Quota Accounting & Collection Reconciliation.
+                        4-Year B.Tech Accounting, Separate Bus Fee Allocation, Convener (Govt) vs. Donation Quota, and Automated Email Payment Receipts.
                     </p>
                 </div>
                 <div className="flex items-center gap-2 flex-wrap">
+                    <Button
+                        onClick={() => openAssignBusModal()}
+                        className="gap-2 bg-amber-600 hover:bg-amber-700 text-white shadow-sm"
+                    >
+                        <Bus className="w-4 h-4" />
+                        Assign Bus Fee
+                    </Button>
                     <Button
                         onClick={handleSyncPromotedStudents}
                         disabled={syncing}
@@ -446,7 +545,7 @@ export default function FeeAdminDashboard() {
                     </Button>
                     <Button onClick={() => setShowStructureModal(true)} variant="outline" className="gap-2">
                         <Plus className="w-4 h-4" />
-                        New Year Fee Structure
+                        New Fee Structure
                     </Button>
                     <Button
                         onClick={() => setShowStaffModal(true)}
@@ -454,84 +553,103 @@ export default function FeeAdminDashboard() {
                         className="gap-2 border-indigo-300 text-indigo-700 dark:text-indigo-300"
                     >
                         <Users className="w-4 h-4" />
-                        Fee Staff Accounts
+                        Staff Accounts
                     </Button>
                 </div>
             </div>
 
             {/* Comprehensive Metrics Cards */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
                 <Card className="border-blue-100 dark:border-blue-900/40 bg-gradient-to-br from-blue-50/50 via-white to-blue-50/20 dark:from-blue-950/20 dark:via-gray-900 dark:to-transparent">
-                    <CardContent className="p-5">
+                    <CardContent className="p-4">
                         <div className="flex justify-between items-start">
                             <div>
-                                <p className="text-xs font-semibold uppercase tracking-wider text-blue-600 dark:text-blue-400">Total Fee Collected</p>
-                                <h3 className="text-2xl font-black text-gray-900 dark:text-gray-100 mt-1">
+                                <p className="text-[11px] font-semibold uppercase tracking-wider text-blue-600 dark:text-blue-400">Total Fee Collected</p>
+                                <h3 className="text-xl font-black text-gray-900 dark:text-gray-100 mt-1">
                                     ₹{(overview?.totalCollected || 0).toLocaleString('en-IN')}
                                 </h3>
-                                <p className="text-[11px] text-[hsl(var(--muted-foreground))] mt-1">
-                                    {overview?.recentTransactionsCount || 0} verified transactions
+                                <p className="text-[10px] text-[hsl(var(--muted-foreground))] mt-1">
+                                    {overview?.recentTransactionsCount || 0} reconciled payments
                                 </p>
                             </div>
-                            <div className="w-10 h-10 rounded-xl bg-blue-100 dark:bg-blue-900/50 flex items-center justify-center text-blue-600">
-                                <DollarSign className="w-5 h-5" />
+                            <div className="w-9 h-9 rounded-xl bg-blue-100 dark:bg-blue-900/50 flex items-center justify-center text-blue-600">
+                                <DollarSign className="w-4 h-4" />
                             </div>
                         </div>
                     </CardContent>
                 </Card>
 
                 <Card className="border-red-100 dark:border-red-900/40 bg-gradient-to-br from-red-50/50 via-white to-red-50/20 dark:from-red-950/20 dark:via-gray-900 dark:to-transparent">
-                    <CardContent className="p-5">
+                    <CardContent className="p-4">
                         <div className="flex justify-between items-start">
                             <div>
-                                <p className="text-xs font-semibold uppercase tracking-wider text-red-600 dark:text-red-400">Total Outstanding Dues</p>
-                                <h3 className="text-2xl font-black text-red-600 dark:text-red-400 mt-1">
+                                <p className="text-[11px] font-semibold uppercase tracking-wider text-red-600 dark:text-red-400">Total Outstanding Dues</p>
+                                <h3 className="text-xl font-black text-red-600 dark:text-red-400 mt-1">
                                     ₹{(overview?.totalDues || 0).toLocaleString('en-IN')}
                                 </h3>
-                                <p className="text-[11px] text-[hsl(var(--muted-foreground))] mt-1">
-                                    {overview?.pendingStudentsCount || 0} students with pending balances
+                                <p className="text-[10px] text-[hsl(var(--muted-foreground))] mt-1">
+                                    {overview?.pendingStudentsCount || 0} pending student ledgers
                                 </p>
                             </div>
-                            <div className="w-10 h-10 rounded-xl bg-red-100 dark:bg-red-900/50 flex items-center justify-center text-red-600">
-                                <AlertCircle className="w-5 h-5" />
+                            <div className="w-9 h-9 rounded-xl bg-red-100 dark:bg-red-900/50 flex items-center justify-center text-red-600">
+                                <AlertCircle className="w-4 h-4" />
+                            </div>
+                        </div>
+                    </CardContent>
+                </Card>
+
+                <Card className="border-amber-100 dark:border-amber-900/40 bg-gradient-to-br from-amber-50/50 via-white to-amber-50/20 dark:from-amber-950/20 dark:via-gray-900 dark:to-transparent">
+                    <CardContent className="p-4">
+                        <div className="flex justify-between items-start">
+                            <div>
+                                <p className="text-[11px] font-semibold uppercase tracking-wider text-amber-600 dark:text-amber-400">College Bus Commuters</p>
+                                <h3 className="text-xl font-black text-gray-900 dark:text-gray-100 mt-1">
+                                    {overview?.busStats?.busCommutersCount || 0} Students
+                                </h3>
+                                <p className="text-[10px] text-amber-700 dark:text-amber-300 font-semibold mt-1">
+                                    Bus Fees: ₹{(overview?.busStats?.totalBusFeeAllocated || 0).toLocaleString('en-IN')}
+                                </p>
+                            </div>
+                            <div className="w-9 h-9 rounded-xl bg-amber-100 dark:bg-amber-900/50 flex items-center justify-center text-amber-600">
+                                <Bus className="w-4 h-4" />
                             </div>
                         </div>
                     </CardContent>
                 </Card>
 
                 <Card className="border-emerald-100 dark:border-emerald-900/40 bg-gradient-to-br from-emerald-50/50 via-white to-emerald-50/20 dark:from-emerald-950/20 dark:via-gray-900 dark:to-transparent">
-                    <CardContent className="p-5">
+                    <CardContent className="p-4">
                         <div className="flex justify-between items-start">
                             <div>
-                                <p className="text-xs font-semibold uppercase tracking-wider text-emerald-600 dark:text-emerald-400">Convener Quota (Govt)</p>
+                                <p className="text-[11px] font-semibold uppercase tracking-wider text-emerald-600 dark:text-emerald-400">Convener Quota (Govt)</p>
                                 <h3 className="text-xl font-bold text-gray-900 dark:text-gray-100 mt-1">
                                     {overview?.byQuota?.CONVENER?.studentCount || 0} Students
                                 </h3>
-                                <p className="text-[11px] text-amber-600 dark:text-amber-400 font-medium mt-1">
-                                    Pending Govt Reimbursement: ₹{(overview?.byQuota?.CONVENER?.govtReimbursementPending || 0).toLocaleString('en-IN')}
+                                <p className="text-[10px] text-amber-600 dark:text-amber-400 font-medium mt-1">
+                                    Govt Pending: ₹{(overview?.byQuota?.CONVENER?.govtReimbursementPending || 0).toLocaleString('en-IN')}
                                 </p>
                             </div>
-                            <div className="w-10 h-10 rounded-xl bg-emerald-100 dark:bg-emerald-900/50 flex items-center justify-center text-emerald-600">
-                                <Landmark className="w-5 h-5" />
+                            <div className="w-9 h-9 rounded-xl bg-emerald-100 dark:bg-emerald-900/50 flex items-center justify-center text-emerald-600">
+                                <Landmark className="w-4 h-4" />
                             </div>
                         </div>
                     </CardContent>
                 </Card>
 
                 <Card className="border-purple-100 dark:border-purple-900/40 bg-gradient-to-br from-purple-50/50 via-white to-purple-50/20 dark:from-purple-950/20 dark:via-gray-900 dark:to-transparent">
-                    <CardContent className="p-5">
+                    <CardContent className="p-4">
                         <div className="flex justify-between items-start">
                             <div>
-                                <p className="text-xs font-semibold uppercase tracking-wider text-purple-600 dark:text-purple-400">Management / Donation Quota</p>
+                                <p className="text-[11px] font-semibold uppercase tracking-wider text-purple-600 dark:text-purple-400">Management Quota</p>
                                 <h3 className="text-xl font-bold text-gray-900 dark:text-gray-100 mt-1">
                                     {overview?.byQuota?.MANAGEMENT?.studentCount || 0} Students
                                 </h3>
-                                <p className="text-[11px] text-[hsl(var(--muted-foreground))] mt-1">
+                                <p className="text-[10px] text-[hsl(var(--muted-foreground))] mt-1">
                                     Dues: ₹{(overview?.byQuota?.MANAGEMENT?.dues || 0).toLocaleString('en-IN')}
                                 </p>
                             </div>
-                            <div className="w-10 h-10 rounded-xl bg-purple-100 dark:bg-purple-900/50 flex items-center justify-center text-purple-600">
-                                <Building className="w-5 h-5" />
+                            <div className="w-9 h-9 rounded-xl bg-purple-100 dark:bg-purple-900/50 flex items-center justify-center text-purple-600">
+                                <Building className="w-4 h-4" />
                             </div>
                         </div>
                     </CardContent>
@@ -575,13 +693,13 @@ export default function FeeAdminDashboard() {
                 ))}
             </div>
 
-            {/* Filter Bar with Year, Branch, Section, Quota, Status & Search */}
+            {/* Filter Bar with Year, Branch, Section, Quota, Transit, Status & Search */}
             <Card className="border-[hsl(var(--border))] bg-white dark:bg-gray-900 shadow-xs">
                 <CardContent className="p-4 space-y-3">
                     <div className="flex items-center justify-between flex-wrap gap-2">
                         <div className="flex items-center gap-2 text-sm font-bold text-gray-900 dark:text-gray-100">
                             <Filter className="w-4 h-4 text-blue-600" />
-                            <span>Filters & Record Discovery</span>
+                            <span>Filters & Multi-Criteria Discovery</span>
                         </div>
                         <div className="flex items-center gap-2">
                             <Button
@@ -592,6 +710,7 @@ export default function FeeAdminDashboard() {
                                     setBranchFilter('ALL');
                                     setSectionFilter('ALL');
                                     setQuotaFilter('ALL');
+                                    setTransitFilter('ALL');
                                     setStatusFilter('ALL');
                                     setSearchQuery('');
                                 }}
@@ -606,16 +725,16 @@ export default function FeeAdminDashboard() {
                         </div>
                     </div>
 
-                    <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
+                    <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-7 gap-3">
                         {/* 1. Year Filter */}
                         <div>
                             <label className="text-[11px] font-semibold text-[hsl(var(--muted-foreground))] block mb-1">
-                                Academic Year (B.Tech)
+                                Academic Year
                             </label>
                             <select
                                 value={yearFilter}
                                 onChange={(e) => setYearFilter(e.target.value)}
-                                className="w-full h-9 px-2.5 text-xs rounded-lg border border-[hsl(var(--border))] bg-[hsl(var(--background))] font-medium"
+                                className="w-full h-9 px-2 text-xs rounded-lg border border-[hsl(var(--border))] bg-[hsl(var(--background))] font-medium"
                             >
                                 <option value="ALL">All Years (1st - 4th)</option>
                                 <option value="1">1st Year (Sem 1-2)</option>
@@ -628,12 +747,12 @@ export default function FeeAdminDashboard() {
                         {/* 2. Branch Filter */}
                         <div>
                             <label className="text-[11px] font-semibold text-[hsl(var(--muted-foreground))] block mb-1">
-                                Branch / Department
+                                Branch / Dept
                             </label>
                             <select
                                 value={branchFilter}
                                 onChange={(e) => setBranchFilter(e.target.value)}
-                                className="w-full h-9 px-2.5 text-xs rounded-lg border border-[hsl(var(--border))] bg-[hsl(var(--background))] font-medium"
+                                className="w-full h-9 px-2 text-xs rounded-lg border border-[hsl(var(--border))] bg-[hsl(var(--background))] font-medium"
                             >
                                 <option value="ALL">All Branches</option>
                                 {departments.map((dept) => (
@@ -652,7 +771,7 @@ export default function FeeAdminDashboard() {
                             <select
                                 value={sectionFilter}
                                 onChange={(e) => setSectionFilter(e.target.value)}
-                                className="w-full h-9 px-2.5 text-xs rounded-lg border border-[hsl(var(--border))] bg-[hsl(var(--background))] font-medium"
+                                className="w-full h-9 px-2 text-xs rounded-lg border border-[hsl(var(--border))] bg-[hsl(var(--background))] font-medium"
                             >
                                 <option value="ALL">All Sections</option>
                                 <option value="Section A">Section A</option>
@@ -670,15 +789,31 @@ export default function FeeAdminDashboard() {
                             <select
                                 value={quotaFilter}
                                 onChange={(e) => setQuotaFilter(e.target.value)}
-                                className="w-full h-9 px-2.5 text-xs rounded-lg border border-[hsl(var(--border))] bg-[hsl(var(--background))] font-medium"
+                                className="w-full h-9 px-2 text-xs rounded-lg border border-[hsl(var(--border))] bg-[hsl(var(--background))] font-medium"
                             >
                                 <option value="ALL">All Quotas</option>
-                                <option value="CONVENER">Convener Quota (Govt / TG EAMCET)</option>
-                                <option value="MANAGEMENT">Management / Donation Quota</option>
+                                <option value="CONVENER">Convener (Govt)</option>
+                                <option value="MANAGEMENT">Management / Donation</option>
                             </select>
                         </div>
 
-                        {/* 5. Dues Status Filter */}
+                        {/* 5. Transit / Bus Filter */}
+                        <div>
+                            <label className="text-[11px] font-semibold text-[hsl(var(--muted-foreground))] block mb-1">
+                                Transit / Bus Commute
+                            </label>
+                            <select
+                                value={transitFilter}
+                                onChange={(e) => setTransitFilter(e.target.value)}
+                                className="w-full h-9 px-2 text-xs rounded-lg border border-amber-300 bg-[hsl(var(--background))] font-medium text-amber-800 dark:text-amber-300"
+                            >
+                                <option value="ALL">All Students</option>
+                                <option value="BUS_ONLY">🚌 Bus Commuters Only</option>
+                                <option value="NO_BUS">Non-Bus Students</option>
+                            </select>
+                        </div>
+
+                        {/* 6. Dues Status Filter */}
                         <div>
                             <label className="text-[11px] font-semibold text-[hsl(var(--muted-foreground))] block mb-1">
                                 Dues Clearance
@@ -686,7 +821,7 @@ export default function FeeAdminDashboard() {
                             <select
                                 value={statusFilter}
                                 onChange={(e) => setStatusFilter(e.target.value)}
-                                className="w-full h-9 px-2.5 text-xs rounded-lg border border-[hsl(var(--border))] bg-[hsl(var(--background))] font-medium"
+                                className="w-full h-9 px-2 text-xs rounded-lg border border-[hsl(var(--border))] bg-[hsl(var(--background))] font-medium"
                             >
                                 <option value="ALL">All Dues Statuses</option>
                                 <option value="DUE">Outstanding Dues Only</option>
@@ -695,7 +830,7 @@ export default function FeeAdminDashboard() {
                             </select>
                         </div>
 
-                        {/* 6. Roll Number / Name Search */}
+                        {/* 7. Roll Number / Name Search */}
                         <div>
                             <label className="text-[11px] font-semibold text-[hsl(var(--muted-foreground))] block mb-1">
                                 Search Student
@@ -746,7 +881,7 @@ export default function FeeAdminDashboard() {
                                         <th className="py-3 px-3">Year & Semester</th>
                                         <th className="py-3 px-3">Branch & Sec</th>
                                         <th className="py-3 px-3">Admission Quota</th>
-                                        <th className="py-3 px-3">Govt Reimbursement</th>
+                                        <th className="py-3 px-3">Transit / Bus Fee</th>
                                         <th className="py-3 px-3">Total Annual Fee</th>
                                         <th className="py-3 px-3">Amount Paid</th>
                                         <th className="py-3 px-3">Balance Due</th>
@@ -787,9 +922,14 @@ export default function FeeAdminDashboard() {
                                                     </td>
                                                     <td className="py-3 px-3">
                                                         {isConvener ? (
-                                                            <Badge className="bg-emerald-100 text-emerald-800 dark:bg-emerald-950/50 dark:text-emerald-300 border border-emerald-300 font-semibold text-[10px]">
-                                                                Convener (Govt)
-                                                            </Badge>
+                                                            <div>
+                                                                <Badge className="bg-emerald-100 text-emerald-800 dark:bg-emerald-950/50 dark:text-emerald-300 border border-emerald-300 font-semibold text-[10px]">
+                                                                    Convener (Govt)
+                                                                </Badge>
+                                                                <div className="text-[10px] text-[hsl(var(--muted-foreground))] mt-0.5">
+                                                                    Govt: ₹{(item.govtAmount || item.student?.govtReimbursementAmount || 35000).toLocaleString('en-IN')}
+                                                                </div>
+                                                            </div>
                                                         ) : (
                                                             <Badge className="bg-purple-100 text-purple-800 dark:bg-purple-950/50 dark:text-purple-300 border border-purple-300 font-semibold text-[10px]">
                                                                 Management / Donation
@@ -797,23 +937,38 @@ export default function FeeAdminDashboard() {
                                                         )}
                                                     </td>
                                                     <td className="py-3 px-3">
-                                                        {isConvener ? (
+                                                        {item.usesBus ? (
                                                             <div>
-                                                                <span className={`inline-block px-1.5 py-0.5 rounded text-[10px] font-bold ${
-                                                                    (item.govtStatus || item.student?.govtReimbursementStatus) === 'RELEASED'
-                                                                        ? 'bg-green-100 text-green-700 dark:bg-green-950 dark:text-green-300'
-                                                                        : (item.govtStatus || item.student?.govtReimbursementStatus) === 'APPROVED'
-                                                                        ? 'bg-blue-100 text-blue-700 dark:bg-blue-950 dark:text-blue-300'
-                                                                        : 'bg-amber-100 text-amber-700 dark:bg-amber-950 dark:text-amber-300'
-                                                                }`}>
-                                                                    {item.govtStatus || item.student?.govtReimbursementStatus || 'PENDING'}
-                                                                </span>
-                                                                <div className="text-[10px] text-[hsl(var(--muted-foreground))] mt-0.5">
-                                                                    ₹{(item.govtAmount || item.student?.govtReimbursementAmount || 35000).toLocaleString('en-IN')}
+                                                                <Badge className="bg-amber-100 text-amber-800 dark:bg-amber-950/50 dark:text-amber-300 border border-amber-300 font-semibold text-[10px] flex items-center gap-1 w-fit">
+                                                                    <Bus className="w-3 h-3" />
+                                                                    ₹{(item.busFee || 18000).toLocaleString('en-IN')}
+                                                                </Badge>
+                                                                <div className="flex items-center gap-1 mt-0.5">
+                                                                    <span className={`text-[10px] font-bold ${
+                                                                        item.busPassStatus === 'ACTIVE'
+                                                                            ? 'text-emerald-600 dark:text-emerald-400'
+                                                                            : 'text-amber-600 dark:text-amber-400'
+                                                                    }`}>
+                                                                        Pass: {item.busPassStatus}
+                                                                    </span>
+                                                                    <button
+                                                                        onClick={() => handleRemoveBusFee(item.studentId)}
+                                                                        className="text-red-500 hover:text-red-700 text-[10px]"
+                                                                        title="Remove Bus Fee"
+                                                                    >
+                                                                        <X className="w-3 h-3 inline" />
+                                                                    </button>
                                                                 </div>
                                                             </div>
                                                         ) : (
-                                                            <span className="text-[10px] text-[hsl(var(--muted-foreground))]">N/A (Direct)</span>
+                                                            <Button
+                                                                size="sm"
+                                                                variant="ghost"
+                                                                onClick={() => openAssignBusModal(item)}
+                                                                className="h-6 text-[10px] px-1.5 text-amber-700 dark:text-amber-300 hover:bg-amber-50 dark:hover:bg-amber-950/30 gap-1 border border-dashed border-amber-300"
+                                                            >
+                                                                <Plus className="w-3 h-3" /> Add Bus
+                                                            </Button>
                                                         )}
                                                     </td>
                                                     <td className="py-3 px-3 font-semibold text-gray-900 dark:text-gray-100">
@@ -852,20 +1007,20 @@ export default function FeeAdminDashboard() {
                                                             <Button
                                                                 size="sm"
                                                                 variant="ghost"
+                                                                onClick={() => openAssignBusModal(item)}
+                                                                className="h-7 w-7 p-0 text-amber-600 hover:text-amber-800"
+                                                                title="Assign/Edit Bus Fee"
+                                                            >
+                                                                <Bus className="w-3.5 h-3.5" />
+                                                            </Button>
+                                                            <Button
+                                                                size="sm"
+                                                                variant="ghost"
                                                                 onClick={() => openEditStudentModal(item)}
                                                                 className="h-7 w-7 p-0 text-[hsl(var(--muted-foreground))] hover:text-[hsl(var(--foreground))]"
                                                                 title="Edit Quota & Fee Record"
                                                             >
                                                                 <Edit3 className="w-3.5 h-3.5" />
-                                                            </Button>
-                                                            <Button
-                                                                size="sm"
-                                                                variant="ghost"
-                                                                onClick={() => handleActivateBusPass(item.studentId)}
-                                                                className="h-7 w-7 p-0 text-indigo-600 hover:text-indigo-800"
-                                                                title="Issue/Activate Transit Pass"
-                                                            >
-                                                                <Bus className="w-3.5 h-3.5" />
                                                             </Button>
                                                         </div>
                                                     </td>
@@ -973,7 +1128,7 @@ export default function FeeAdminDashboard() {
                                         <th className="py-3 px-3">Mode</th>
                                         <th className="py-3 px-3">Transaction Ref</th>
                                         <th className="py-3 px-3">Payment Date</th>
-                                        <th className="py-3 px-4 text-right">Status</th>
+                                        <th className="py-3 px-4 text-right">Email Status</th>
                                     </tr>
                                 </thead>
                                 <tbody className="divide-y divide-[hsl(var(--border))]">
@@ -1007,8 +1162,8 @@ export default function FeeAdminDashboard() {
                                                     {new Date(p.paidAt).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' })}
                                                 </td>
                                                 <td className="py-3 px-4 text-right">
-                                                    <Badge className="bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300 border border-emerald-300 text-[10px]">
-                                                        {p.status}
+                                                    <Badge className="bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300 border border-emerald-300 text-[10px] gap-1">
+                                                        <Mail className="w-3 h-3" /> Emailed
                                                     </Badge>
                                                 </td>
                                             </tr>
@@ -1074,16 +1229,163 @@ export default function FeeAdminDashboard() {
                 </TabsContent>
             </Tabs>
 
+            {/* Modal: Assign Additional Bus Fee */}
+            <Dialog open={showBusModal} onOpenChange={setShowBusModal}>
+                <DialogContent className="sm:max-w-[500px]">
+                    <DialogHeader>
+                        <DialogTitle className="flex items-center gap-2">
+                            <Bus className="w-5 h-5 text-amber-600" />
+                            Assign Additional College Bus Transportation Fee
+                        </DialogTitle>
+                        <DialogDescription className="text-xs">
+                            Select students commuting by bus to allocate an additional transportation fee to their dues.
+                        </DialogDescription>
+                    </DialogHeader>
+                    <form onSubmit={handleAssignBusFee} className="space-y-4 pt-2">
+                        {busForm.studentRoll ? (
+                            <div className="p-3 bg-amber-50 dark:bg-amber-950/40 rounded-xl text-xs space-y-0.5 border border-amber-200">
+                                <div className="font-bold text-amber-900 dark:text-amber-200">{busForm.studentName}</div>
+                                <div className="font-mono text-amber-700 dark:text-amber-400">Roll No: {busForm.studentRoll}</div>
+                            </div>
+                        ) : (
+                            <div>
+                                <label className="text-xs font-medium text-[hsl(var(--foreground))] block mb-1">
+                                    Select Student *
+                                </label>
+                                <select
+                                    value={busForm.studentId}
+                                    onChange={(e) => {
+                                        const selected = dues.find(d => d.studentId === e.target.value);
+                                        setBusForm({
+                                            ...busForm,
+                                            studentId: e.target.value,
+                                            studentRoll: selected?.student?.rollNo || '',
+                                            studentName: selected?.student?.user?.name || '',
+                                        });
+                                    }}
+                                    className="w-full h-10 px-3 text-xs rounded-md border border-[hsl(var(--border))] bg-[hsl(var(--background))]"
+                                    required
+                                >
+                                    <option value="">-- Choose Student from Roster --</option>
+                                    {dues.map((d) => (
+                                        <option key={d.studentId} value={d.studentId}>
+                                            {d.student?.rollNo} - {d.student?.user?.name} ({d.student?.department?.code}) {d.usesBus ? '✓ [Already Bus]' : ''}
+                                        </option>
+                                    ))}
+                                </select>
+                            </div>
+                        )}
+
+                        <div className="grid grid-cols-2 gap-3">
+                            <div>
+                                <label className="text-xs font-medium text-[hsl(var(--foreground))] block mb-1">
+                                    Bus Route *
+                                </label>
+                                <select
+                                    value={busForm.busRouteId}
+                                    onChange={(e) => {
+                                        const routeId = e.target.value;
+                                        const route = busRoutes.find(r => r.id === routeId);
+                                        const defaultStop = route?.stops?.[0];
+                                        setBusForm({
+                                            ...busForm,
+                                            busRouteId: routeId,
+                                            busStopId: defaultStop?.id || '',
+                                            busFeeAmount: String(defaultStop?.pickupFee || 18000),
+                                        });
+                                    }}
+                                    className="w-full h-10 px-3 text-xs rounded-md border border-[hsl(var(--border))] bg-[hsl(var(--background))]"
+                                    required
+                                >
+                                    <option value="">-- Select Route --</option>
+                                    {busRoutes.map((r) => (
+                                        <option key={r.id} value={r.id}>
+                                            {r.routeNumber}: {r.routeName}
+                                        </option>
+                                    ))}
+                                </select>
+                            </div>
+
+                            <div>
+                                <label className="text-xs font-medium text-[hsl(var(--foreground))] block mb-1">
+                                    Pickup Stop
+                                </label>
+                                <select
+                                    value={busForm.busStopId}
+                                    onChange={(e) => {
+                                        const stopId = e.target.value;
+                                        const currentRoute = busRoutes.find(r => r.id === busForm.busRouteId);
+                                        const stop = currentRoute?.stops?.find((s: any) => s.id === stopId);
+                                        setBusForm({
+                                            ...busForm,
+                                            busStopId: stopId,
+                                            busFeeAmount: stop?.pickupFee ? String(stop.pickupFee) : busForm.busFeeAmount,
+                                        });
+                                    }}
+                                    className="w-full h-10 px-3 text-xs rounded-md border border-[hsl(var(--border))] bg-[hsl(var(--background))]"
+                                >
+                                    <option value="">-- Standard Campus Stop --</option>
+                                    {busRoutes
+                                        .find(r => r.id === busForm.busRouteId)
+                                        ?.stops?.map((s: any) => (
+                                            <option key={s.id} value={s.id}>
+                                                {s.stopName} (₹{s.pickupFee})
+                                            </option>
+                                        ))}
+                                </select>
+                            </div>
+                        </div>
+
+                        <div className="grid grid-cols-2 gap-3">
+                            <div>
+                                <label className="text-xs font-medium text-[hsl(var(--foreground))] block mb-1">
+                                    Annual Bus Fee Amount (₹) *
+                                </label>
+                                <Input
+                                    type="number"
+                                    value={busForm.busFeeAmount}
+                                    onChange={(e) => setBusForm({ ...busForm, busFeeAmount: e.target.value })}
+                                    required
+                                />
+                            </div>
+                            <div>
+                                <label className="text-xs font-medium text-[hsl(var(--foreground))] block mb-1">
+                                    Academic Year *
+                                </label>
+                                <Input
+                                    value={busForm.academicYear}
+                                    onChange={(e) => setBusForm({ ...busForm, academicYear: e.target.value })}
+                                    required
+                                />
+                            </div>
+                        </div>
+
+                        <div className="p-3 bg-blue-50 dark:bg-blue-950/30 rounded-xl text-xs text-blue-800 dark:text-blue-300 border border-blue-200">
+                            <strong>Note:</strong> Allocating this bus fee will add <strong>₹{Number(busForm.busFeeAmount || 0).toLocaleString('en-IN')}</strong> to the student's annual fee dues and prepare their digital transit pass upon fee clearance.
+                        </div>
+
+                        <DialogFooter className="pt-3">
+                            <Button type="button" variant="ghost" onClick={() => setShowBusModal(false)}>
+                                Cancel
+                            </Button>
+                            <Button type="submit" disabled={submittingBusFee} className="bg-amber-600 hover:bg-amber-700 text-white">
+                                {submittingBusFee ? <Loader2 className="w-4 h-4 animate-spin" /> : 'Allocate Bus Fee'}
+                            </Button>
+                        </DialogFooter>
+                    </form>
+                </DialogContent>
+            </Dialog>
+
             {/* Modal: Record Fee Payment */}
             <Dialog open={showRecordModal} onOpenChange={setShowRecordModal}>
                 <DialogContent className="sm:max-w-[480px]">
                     <DialogHeader>
                         <DialogTitle className="flex items-center gap-2">
                             <Receipt className="w-5 h-5 text-blue-600" />
-                            Record Fee Payment & Issue Receipt
+                            Record Fee Payment & Email Receipt
                         </DialogTitle>
                         <DialogDescription className="text-xs">
-                            Post offline or counter payments directly to the student ledger.
+                            Post payments directly to student ledger. An official receipt will be instantly emailed to the student.
                         </DialogDescription>
                     </DialogHeader>
                     <form onSubmit={handleRecordPayment} className="space-y-4 pt-2">
@@ -1091,6 +1393,11 @@ export default function FeeAdminDashboard() {
                             <div className="p-3 bg-blue-50 dark:bg-blue-950/40 rounded-xl text-xs space-y-0.5 border border-blue-200">
                                 <div className="font-bold text-blue-900 dark:text-blue-200">{recordForm.studentName}</div>
                                 <div className="font-mono text-blue-600 dark:text-blue-400">Roll No: {recordForm.studentRoll}</div>
+                                {recordForm.studentEmail && (
+                                    <div className="text-[11px] text-[hsl(var(--muted-foreground))] flex items-center gap-1 mt-1">
+                                        <Mail className="w-3 h-3 text-blue-600" /> Receipt will be sent to: {recordForm.studentEmail}
+                                    </div>
+                                )}
                             </div>
                         )}
 
@@ -1170,7 +1477,7 @@ export default function FeeAdminDashboard() {
                                 Cancel
                             </Button>
                             <Button type="submit" disabled={submittingPayment} className="bg-blue-600 hover:bg-blue-700">
-                                {submittingPayment ? <Loader2 className="w-4 h-4 animate-spin" /> : 'Record & Issue Receipt'}
+                                {submittingPayment ? <Loader2 className="w-4 h-4 animate-spin" /> : 'Record & Email Receipt'}
                             </Button>
                         </DialogFooter>
                     </form>

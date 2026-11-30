@@ -176,6 +176,12 @@ export class PrismaService
       `ALTER TABLE "fee_dues" ADD COLUMN IF NOT EXISTS "yearLevel" INTEGER NOT NULL DEFAULT 1;`,
       `ALTER TABLE "fee_dues" ADD COLUMN IF NOT EXISTS "govtDues" DOUBLE PRECISION NOT NULL DEFAULT 0.0;`,
       `ALTER TABLE "fee_dues" ADD COLUMN IF NOT EXISTS "govtStatus" TEXT NOT NULL DEFAULT 'NA';`,
+      `ALTER TABLE "students" ADD COLUMN IF NOT EXISTS "usesBus" BOOLEAN NOT NULL DEFAULT false;`,
+      `ALTER TABLE "students" ADD COLUMN IF NOT EXISTS "busRouteId" TEXT;`,
+      `ALTER TABLE "students" ADD COLUMN IF NOT EXISTS "busStopId" TEXT;`,
+      `ALTER TABLE "students" ADD COLUMN IF NOT EXISTS "busFee" DOUBLE PRECISION NOT NULL DEFAULT 0.0;`,
+      `ALTER TABLE "fee_dues" ADD COLUMN IF NOT EXISTS "busFee" DOUBLE PRECISION NOT NULL DEFAULT 0.0;`,
+      `ALTER TABLE "fee_dues" ADD COLUMN IF NOT EXISTS "busPassStatus" TEXT NOT NULL DEFAULT 'INACTIVE';`,
     ];
 
     for (const sql of ddlStatements) {

@@ -103,7 +103,7 @@ export class FeesController {
 
   @Get('admin/dues')
   @Roles(UserRole.ADMIN, UserRole.FEE_ADMIN)
-  @ApiOperation({ summary: 'Get student dues ledgers with multi-filter (year, branch, section, quota, status)' })
+  @ApiOperation({ summary: 'Get student dues ledgers with multi-filter (year, branch, section, quota, transit, status)' })
   getAllDues(
     @Query() query: {
       year?: string;
@@ -112,9 +112,39 @@ export class FeesController {
       quota?: string;
       status?: string;
       search?: string;
+      transit?: string;
     },
   ) {
     return this.service.getAllDues(query);
+  }
+
+  @Get('bus-routes')
+  @Roles(UserRole.ADMIN, UserRole.FEE_ADMIN, UserRole.STUDENT)
+  @ApiOperation({ summary: 'Get institutional bus routes with stops and pickup fees' })
+  getBusRoutes() {
+    return this.service.getBusRoutes();
+  }
+
+  @Post('admin/assign-bus-fee')
+  @Roles(UserRole.ADMIN, UserRole.FEE_ADMIN)
+  @ApiOperation({ summary: 'Assign additional bus transit fee to selected students' })
+  assignBusFee(
+    @Body() body: {
+      studentIds: string[];
+      busRouteId?: string;
+      busStopId?: string;
+      busFeeAmount: number;
+      academicYear?: string;
+    },
+  ) {
+    return this.service.assignBusFee(body);
+  }
+
+  @Delete('admin/remove-bus-fee/:studentId')
+  @Roles(UserRole.ADMIN, UserRole.FEE_ADMIN)
+  @ApiOperation({ summary: 'Remove bus transit fee and deactivate transit pass for student' })
+  removeBusFee(@Param('studentId') studentId: string) {
+    return this.service.removeBusFee(studentId);
   }
 
   @Patch('admin/students/:studentId')

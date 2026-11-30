@@ -287,4 +287,68 @@ export class EmailService {
       )}`;
     return this.send(data.recipientEmail, `🎯 Placement: ${data.companyName} — ${data.role}`, this.wrap('🎯 New Placement Drive!', body, 'Apply Now', '/dashboard/student'));
   }
+
+  // ── 12. Fee Payment Receipt ──────────────────────────────────────────
+  async sendFeePaymentReceipt(data: {
+    recipientEmail: string;
+    studentName: string;
+    rollNo: string;
+    receiptNumber: string;
+    transactionRef: string;
+    amountPaid: number;
+    paymentMode: string;
+    feeCategory: string;
+    academicYear: string;
+    remainingBalanceDue: number;
+    paidAt: Date | string;
+    parentEmail?: string;
+  }): Promise<boolean> {
+    const formattedDate = new Date(data.paidAt).toLocaleDateString('en-IN', {
+      weekday: 'short',
+      day: 'numeric',
+      month: 'short',
+      year: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit',
+    });
+
+    const body = `
+      <p style="color:#334155;">Dear <strong>${data.studentName}</strong>,</p>
+      <p style="color:#475569;">Your institutional fee payment has been successfully received and reconciled. Below are your official receipt details:</p>
+      <div style="background:#f0fdf4;border:1px solid #86efac;border-radius:10px;padding:16px 20px;margin:16px 0;">
+        <div style="text-align:center;padding-bottom:12px;border-bottom:1px dashed #bbf7d0;margin-bottom:12px;">
+          <span style="font-size:11px;font-weight:700;color:#166534;letter-spacing:1px;text-transform:uppercase;">Official Fee Payment Receipt</span>
+          <div style="font-size:24px;font-weight:800;color:#15803d;margin-top:4px;">₹${data.amountPaid.toLocaleString('en-IN')}</div>
+          <span style="display:inline-block;background:#dcfce7;color:#15803d;font-size:11px;font-weight:700;padding:2px 8px;border-radius:999px;margin-top:4px;">PAYMENT SUCCESSFUL</span>
+        </div>
+        ${this.table(
+          this.row('Receipt Number', `<strong style="font-family:monospace;color:#2563eb;">${data.receiptNumber}</strong>`) +
+          this.row('Transaction Reference', `<span style="font-family:monospace;color:#475569;">${data.transactionRef}</span>`) +
+          this.row('Student Name', data.studentName) +
+          this.row('Roll Number', data.rollNo) +
+          this.row('Fee Category', data.feeCategory) +
+          this.row('Academic Year', data.academicYear) +
+          this.row('Payment Mode', data.paymentMode) +
+          this.row('Payment Date', formattedDate) +
+          this.row('Remaining Balance', `<strong style="color:${data.remainingBalanceDue === 0 ? '#166534' : '#dc2626'};">₹${data.remainingBalanceDue.toLocaleString('en-IN')}</strong>`)
+        )}
+      </div>
+      <p style="color:#64748b;font-size:12px;">This is an automated institutional receipt from Vignan Institute of Technology & Science (VGNT), Deshmukhi. You can access your verified digital receipt and dues history anytime in your student dashboard.</p>`;
+
+    const sentStudent = await this.send(
+      data.recipientEmail,
+      `🧾 Fee Payment Receipt [${data.receiptNumber}] — ₹${data.amountPaid.toLocaleString('en-IN')} Received`,
+      this.wrap('Fee Payment Receipt 🧾', body, 'View Fee History', '/dashboard/fees')
+    );
+
+    if (data.parentEmail && data.parentEmail !== data.recipientEmail) {
+      await this.send(
+        data.parentEmail,
+        `🧾 Fee Payment Receipt for ${data.studentName} [${data.receiptNumber}]`,
+        this.wrap('Fee Payment Receipt 🧾', body, 'View Parent Portal', '/dashboard/parent')
+      );
+    }
+
+    return sentStudent;
+  }
 }
