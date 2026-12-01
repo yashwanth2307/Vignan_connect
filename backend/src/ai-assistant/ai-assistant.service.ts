@@ -312,48 +312,101 @@ export class AiAssistantService {
     }
   }
 
+  private async safeQuery<T>(fn: () => Promise<T>, fallback: T): Promise<T> {
+    try {
+      return await fn();
+    } catch (err: any) {
+      this.logger.warn(`Non-fatal AI context query fallback: ${err?.message || err}`);
+      return fallback;
+    }
+  }
+
   // ── Full Student Activity & Profile Context Loader ──
   private async loadStudentFullContext(userId: string) {
-    const student = await this.prisma.student.findUnique({
+    const baseStudent = await this.prisma.student.findUnique({
       where: { userId },
       include: {
         user: true,
         department: true,
         regulation: true,
         section: true,
-        skillProfile: true,
-        projects: { orderBy: { createdAt: 'desc' } },
-        certifications: { orderBy: { createdAt: 'desc' } },
-        experiences: { orderBy: { startDate: 'desc' } },
-        achievements: { orderBy: { createdAt: 'desc' } },
-        codeStreaks: true,
-        codeSubmissions: {
-          where: { status: 'ACCEPTED' },
-          select: { problemId: true, language: true },
-        },
-        skillEnrollments: { include: { course: true } },
-        clubMemberships: { include: { club: true } },
-        attendanceRecords: {
-          include: { attendanceSession: { include: { courseOffering: { include: { subject: true } } } } },
-        },
-        marks: {
-          where: { status: 'RELEASED' },
-          include: { subject: true, semester: true },
-        },
-        feeDues: true,
       },
     });
 
-    if (!student) return null;
+    if (!baseStudent) return null;
 
-    const totalAtt = student.attendanceRecords.length;
-    const presentAtt = student.attendanceRecords.filter((r) => r.status === 'PRESENT' || r.status === 'OD').length;
+    const studentId = baseStudent.id;
+
+    const [
+      skillProfile,
+      projects,
+      certifications,
+      experiences,
+      achievements,
+      codeStreaks,
+      codeSubmissions,
+      skillEnrollments,
+      clubMemberships,
+      attendanceRecords,
+      marks,
+      feeDues,
+      activeDrives,
+      activeSkillCourses,
+    ] = await Promise.all([
+      this.safeQuery(() => this.prisma.studentSkillProfile.findUnique({ where: { studentId } }), null),
+      this.safeQuery(() => this.prisma.studentProject.findMany({ where: { studentId }, orderBy: { createdAt: 'desc' } }), []),
+      this.safeQuery(() => this.prisma.studentCertification.findMany({ where: { studentId }, orderBy: { createdAt: 'desc' } }), []),
+      this.safeQuery(() => this.prisma.studentExperience.findMany({ where: { studentId }, orderBy: { startDate: 'desc' } }), []),
+      this.safeQuery(() => this.prisma.studentAchievement.findMany({ where: { studentId }, orderBy: { createdAt: 'desc' } }), []),
+      this.safeQuery(() => this.prisma.codeStreak.findUnique({ where: { studentId } }), null),
+      this.safeQuery(
+        () =>
+          this.prisma.codeSubmission.findMany({
+            where: { studentId, status: 'ACCEPTED' },
+            select: { problemId: true, language: true },
+          }),
+        [],
+      ),
+      this.safeQuery(() => this.prisma.skillEnrollment.findMany({ where: { studentId }, include: { course: true } }), []),
+      this.safeQuery(() => this.prisma.clubMember.findMany({ where: { studentId }, include: { club: true } }), []),
+      this.safeQuery(() => this.prisma.attendanceRecord.findMany({ where: { studentId } }), []),
+      this.safeQuery(
+        () =>
+          this.prisma.marks.findMany({
+            where: { studentId, status: 'RELEASED' },
+            include: { subject: true, semester: true },
+          }),
+        [],
+      ),
+      this.safeQuery(() => this.prisma.feeDues.findMany({ where: { studentId } }), []),
+      this.safeQuery(() => this.prisma.placementDrive.findMany({ where: { isActive: true }, orderBy: { packageLPA: 'desc' }, take: 6 }), []),
+      this.safeQuery(() => this.prisma.skillCourse.findMany({ where: { isActive: true }, take: 8 }), []),
+    ]);
+
+    const student = {
+      ...baseStudent,
+      skillProfile,
+      projects,
+      certifications,
+      experiences,
+      achievements,
+      codeStreaks,
+      codeSubmissions,
+      skillEnrollments,
+      clubMemberships,
+      attendanceRecords,
+      marks,
+      feeDues,
+    };
+
+    const totalAtt = attendanceRecords.length;
+    const presentAtt = attendanceRecords.filter((r) => r.status === 'PRESENT' || r.status === 'OD').length;
     const attPct = totalAtt > 0 ? Math.round((presentAtt / totalAtt) * 100) : 100;
 
-    const solvedProblemIds = Array.from(new Set(student.codeSubmissions.map((s) => s.problemId)));
-    const codingLanguages = Array.from(new Set(student.codeSubmissions.map((s) => s.language)));
+    const solvedProblemIds = Array.from(new Set(codeSubmissions.map((s) => s.problemId)));
+    const codingLanguages = Array.from(new Set(codeSubmissions.map((s) => s.language)));
 
-    const releasedMarks = student.marks.map((m) => ({
+    const releasedMarks = marks.map((m) => ({
       code: m.subject.code,
       title: m.subject.title,
       internal: m.internal ?? 0,
@@ -366,18 +419,7 @@ export class AiAssistantService {
         : null;
     const estimatedCgpa = avgScore !== null ? Number(Math.min(10, Math.max(5, avgScore / 9.5)).toFixed(2)) : null;
 
-    const pendingFee = student.feeDues.reduce((acc, curr) => acc + curr.balanceDue, 0);
-
-    const activeDrives = await this.prisma.placementDrive.findMany({
-      where: { isActive: true },
-      orderBy: { packageLPA: 'desc' },
-      take: 6,
-    });
-
-    const activeSkillCourses = await this.prisma.skillCourse.findMany({
-      where: { isActive: true },
-      take: 8,
-    });
+    const pendingFee = feeDues.reduce((acc, curr) => acc + curr.balanceDue, 0);
 
     return {
       student,

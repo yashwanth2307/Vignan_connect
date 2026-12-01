@@ -494,17 +494,39 @@ export class UsersService {
         section: true,
         department: true,
         regulation: true,
-        skillProfile: true,
-        projects: { orderBy: { createdAt: 'desc' } },
-        certifications: { orderBy: { createdAt: 'desc' } },
-        experiences: { orderBy: { startDate: 'desc' } },
-        achievements: { orderBy: { createdAt: 'desc' } },
-        resumes: { orderBy: { uploadedAt: 'desc' } },
-        codeStreaks: true,
       },
     });
     if (!student) throw new NotFoundException('Student profile not found');
-    return student;
+
+    const safe = async <T>(fn: () => Promise<T>, fallback: T): Promise<T> => {
+      try {
+        return await fn();
+      } catch {
+        return fallback;
+      }
+    };
+
+    const [skillProfile, projects, certifications, experiences, achievements, resumes, codeStreaks] =
+      await Promise.all([
+        safe(() => this.prisma.studentSkillProfile.findUnique({ where: { studentId: student.id } }), null),
+        safe(() => this.prisma.studentProject.findMany({ where: { studentId: student.id }, orderBy: { createdAt: 'desc' } }), []),
+        safe(() => this.prisma.studentCertification.findMany({ where: { studentId: student.id }, orderBy: { createdAt: 'desc' } }), []),
+        safe(() => this.prisma.studentExperience.findMany({ where: { studentId: student.id }, orderBy: { startDate: 'desc' } }), []),
+        safe(() => this.prisma.studentAchievement.findMany({ where: { studentId: student.id }, orderBy: { createdAt: 'desc' } }), []),
+        safe(() => this.prisma.studentResume.findMany({ where: { studentId: student.id }, orderBy: { uploadedAt: 'desc' } }), []),
+        safe(() => this.prisma.codeStreak.findUnique({ where: { studentId: student.id } }), null),
+      ]);
+
+    return {
+      ...student,
+      skillProfile,
+      projects,
+      certifications,
+      experiences,
+      achievements,
+      resumes,
+      codeStreaks,
+    };
   }
 
   // ── Student Professional Portfolio CRUD ──
