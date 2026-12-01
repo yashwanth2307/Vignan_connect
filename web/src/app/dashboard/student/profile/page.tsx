@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useEffect, useState } from 'react';
+import Link from 'next/link';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
@@ -8,10 +9,11 @@ import { Input } from '@/components/ui/input';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import {
     User, Camera, Code2, Briefcase, Award, Sparkles, ExternalLink, Github, Linkedin, Globe,
-    Plus, Trash2, Loader2, CheckCircle2, ShieldCheck, Printer, ArrowRight, BookOpen, AlertCircle
+    Plus, Trash2, Loader2, CheckCircle2, ShieldCheck, Download, FileText, ArrowRight, BookOpen, AlertCircle
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 import api from '@/lib/api';
+import { downloadResumePdf, ResumeData } from '@/lib/resume-generator';
 
 export default function StudentProfessionalProfilePage() {
     const [profile, setProfile] = useState<any>(null);
@@ -39,9 +41,25 @@ export default function StudentProfessionalProfilePage() {
     const [savingSkills, setSavingSkills] = useState(false);
     const [savedNotice, setSavedNotice] = useState(false);
 
-    // AI Review
+    // AI Review & Resume Export
     const [aiReview, setAiReview] = useState<any>(null);
     const [loadingAi, setLoadingAi] = useState(false);
+    const [exportingResume, setExportingResume] = useState(false);
+
+    const handleDownloadAtsResume = async () => {
+        if (exportingResume) return;
+        setExportingResume(true);
+        try {
+            const data = await api.post<ResumeData>('/ai-assistant/generate-resume', {
+                targetRole: 'Software & Engineering Placement',
+            });
+            downloadResumePdf(data, 'CLASSIC_ATS');
+        } catch (err: any) {
+            alert(err.message || 'Failed to generate PDF resume');
+        } finally {
+            setExportingResume(false);
+        }
+    };
 
     const loadProfile = async () => {
         try {
@@ -247,15 +265,26 @@ export default function StudentProfessionalProfilePage() {
             {/* Header / Hero Banner */}
             <Card className="border border-blue-100 dark:border-blue-900/40 overflow-hidden shadow-sm">
                 <div className="h-32 bg-gradient-to-r from-blue-700 via-indigo-600 to-purple-700 relative">
-                    <div className="absolute top-4 right-4 flex gap-2">
+                    <div className="absolute top-4 right-4 flex flex-wrap gap-2 justify-end">
                         <Button
                             variant="secondary"
                             size="sm"
-                            className="bg-white/90 text-gray-900 hover:bg-white text-xs font-semibold shadow-sm"
-                            onClick={() => window.print()}
+                            disabled={exportingResume}
+                            className="bg-white/95 text-gray-900 hover:bg-white text-xs font-semibold shadow-sm"
+                            onClick={handleDownloadAtsResume}
                         >
-                            <Printer className="w-3.5 h-3.5 mr-1" /> Export Resume
+                            {exportingResume ? <Loader2 className="w-3.5 h-3.5 mr-1 animate-spin" /> : <Download className="w-3.5 h-3.5 mr-1 text-emerald-600" />}
+                            {exportingResume ? 'Generating PDF...' : 'Download ATS Resume PDF'}
                         </Button>
+                        <Link href="/dashboard/ai-assistant?tab=resume">
+                            <Button
+                                variant="secondary"
+                                size="sm"
+                                className="bg-indigo-600/95 text-white hover:bg-indigo-700 text-xs font-semibold shadow-sm"
+                            >
+                                <FileText className="w-3.5 h-3.5 mr-1" /> AI Resume Studio
+                            </Button>
+                        </Link>
                         <Button
                             size="sm"
                             className="bg-blue-600 hover:bg-blue-500 text-white text-xs font-semibold shadow-sm"
@@ -901,14 +930,21 @@ export default function StudentProfessionalProfilePage() {
                         </div>
                         <div className="grid grid-cols-2 gap-2">
                             <div>
+                                <label className="font-semibold block mb-1">Issue Date</label>
+                                <Input type="date" value={newCert.issueDate} onChange={e => setNewCert({ ...newCert, issueDate: e.target.value })} />
+                            </div>
+                            <div>
                                 <label className="font-semibold block mb-1">Credential ID (optional)</label>
                                 <Input value={newCert.credentialId} onChange={e => setNewCert({ ...newCert, credentialId: e.target.value })} placeholder="AWS-001294" />
                             </div>
-                            <div>
-                                <label className="font-semibold block mb-1">Verification URL</label>
-                                <Input value={newCert.credentialUrl} onChange={e => setNewCert({ ...newCert, credentialUrl: e.target.value })} placeholder="https://..." />
-                            </div>
                         </div>
+                        <div>
+                            <label className="font-semibold block mb-1">Verification / Certificate URL</label>
+                            <Input value={newCert.credentialUrl} onChange={e => setNewCert({ ...newCert, credentialUrl: e.target.value })} placeholder="https://..." />
+                        </div>
+                        <p className="text-[11px] text-emerald-700 dark:text-emerald-400 bg-emerald-50 dark:bg-emerald-950/30 p-2 rounded-md">
+                            Posted certificates are automatically formatted into your AI Auto-Resume and used to tailor learning recommendations.
+                        </p>
                         <Button onClick={handleAddCert} className="w-full bg-blue-600 hover:bg-blue-700 text-white mt-2">Save Certificate</Button>
                     </div>
                 </DialogContent>

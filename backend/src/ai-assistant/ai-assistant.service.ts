@@ -22,179 +22,566 @@ export interface ProfileReviewResult {
   actionableFeedback: string[];
 }
 
+export interface GeneratedResumeData {
+  header: {
+    fullName: string;
+    rollNo: string;
+    email: string;
+    phone: string;
+    location: string;
+    branch: string;
+    headline: string;
+    links: {
+      github?: string;
+      linkedin?: string;
+      portfolio?: string;
+    };
+  };
+  professionalSummary: string;
+  education: Array<{
+    institution: string;
+    degree: string;
+    period: string;
+    scoreLabel: string;
+    highlights: string[];
+  }>;
+  technicalSkills: {
+    languages: string[];
+    frameworksAndLibraries: string[];
+    databasesAndCloud: string[];
+    toolsAndCore: string[];
+  };
+  experience: Array<{
+    role: string;
+    organization: string;
+    period: string;
+    type: string;
+    bullets: string[];
+  }>;
+  projects: Array<{
+    title: string;
+    techStack: string[];
+    role?: string;
+    githubUrl?: string;
+    liveUrl?: string;
+    bullets: string[];
+  }>;
+  certifications: Array<{
+    title: string;
+    issuingOrg: string;
+    issueDate?: string;
+    credentialId?: string;
+    credentialUrl?: string;
+  }>;
+  achievementsAndActivity: string[];
+  atsAnalysis: {
+    score: number;
+    strengths: string[];
+    improvements: string[];
+    keywordsMatched: string[];
+  };
+  generatedBy: string;
+  targetRole: string;
+  generatedAt: string;
+}
+
+export interface LearningRoadmapResult {
+  recommendedTrack: string;
+  targetRole: string;
+  currentLevelAssessment: string;
+  profileStrengthScore: number;
+  prioritySkillsToLearn: Array<{
+    skill: string;
+    priority: 'HIGH' | 'MEDIUM' | 'FOUNDATIONAL';
+    reason: string;
+    estimatedWeeks: number;
+    practiceSteps: string[];
+  }>;
+  nextCertifications: Array<{
+    title: string;
+    provider: string;
+    whyItHelps: string;
+  }>;
+  nextProjectsToBuild: Array<{
+    title: string;
+    techStack: string[];
+    outcome: string;
+  }>;
+  weeklyActionPlan: Array<{
+    phase: string;
+    focus: string;
+    deliverables: string[];
+  }>;
+  matchingCampusCourses: Array<{
+    id: string;
+    title: string;
+    tags: string;
+    description: string;
+    enrolled: boolean;
+    progressPct: number;
+  }>;
+  matchingDrives: Array<{
+    company: string;
+    role: string;
+    packageLPA: number;
+    matchPercentage: number;
+  }>;
+  generatedBy: string;
+}
+
 @Injectable()
 export class AiAssistantService {
   private readonly logger = new Logger(AiAssistantService.name);
 
   constructor(private prisma: PrismaService) {}
 
-  // ── Centralized External LLM Caller with Multi-Provider Support ──
+  private resolveLlmConfig(): {
+    active: boolean;
+    provider: 'gemini' | 'groq' | 'openai' | 'none';
+    apiKey: string | null;
+    model: string;
+  } {
+    const explicitProvider = (process.env.AI_PROVIDER || '').toLowerCase();
+    const geminiKey = process.env.GEMINI_API_KEY || (explicitProvider === 'gemini' ? process.env.AI_API_KEY : undefined);
+    const groqKey = process.env.GROQ_API_KEY || (explicitProvider === 'groq' ? process.env.AI_API_KEY : undefined);
+    const openaiKey = process.env.OPENAI_API_KEY || (explicitProvider === 'openai' ? process.env.AI_API_KEY : undefined);
+    const genericKey = process.env.AI_API_KEY;
+
+    if (geminiKey) {
+      return {
+        active: true,
+        provider: 'gemini',
+        apiKey: geminiKey,
+        model: process.env.AI_MODEL || 'gemini-2.5-flash',
+      };
+    }
+    if (groqKey) {
+      return {
+        active: true,
+        provider: 'groq',
+        apiKey: groqKey,
+        model: process.env.AI_MODEL || 'llama-3.3-70b-versatile',
+      };
+    }
+    if (openaiKey) {
+      return {
+        active: true,
+        provider: 'openai',
+        apiKey: openaiKey,
+        model: process.env.AI_MODEL || 'gpt-4o-mini',
+      };
+    }
+    if (genericKey) {
+      return {
+        active: true,
+        provider: 'gemini',
+        apiKey: genericKey,
+        model: process.env.AI_MODEL || 'gemini-2.5-flash',
+      };
+    }
+    return { active: false, provider: 'none', apiKey: null, model: 'campus-rag-engine' };
+  }
+
+  // ── Centralized External LLM Caller (Gemini / Groq / OpenAI) ──
   private async callExternalLlm(
     systemPrompt: string,
     userMessage: string,
-  ): Promise<string | null> {
-    const provider = (process.env.AI_PROVIDER || 'gemini').toLowerCase();
-    const apiKey =
-      process.env.AI_API_KEY ||
-      process.env.GEMINI_API_KEY ||
-      process.env.OPENAI_API_KEY;
-
-    if (!apiKey) {
+    options?: {
+      jsonMode?: boolean;
+      history?: Array<{ role: 'user' | 'assistant'; content: string }>;
+      maxTokens?: number;
+    },
+  ): Promise<{ text: string; provider: string } | null> {
+    const cfg = this.resolveLlmConfig();
+    if (!cfg.active || !cfg.apiKey) {
       return null;
     }
 
-    try {
-      if (provider === 'gemini' || process.env.GEMINI_API_KEY) {
-        const model = process.env.AI_MODEL || 'gemini-1.5-flash';
-        const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`;
+    const maxTokens = options?.maxTokens || 2048;
 
-        const res = await fetch(url, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            contents: [
-              {
-                role: 'user',
-                parts: [{ text: `${systemPrompt}\n\nUser Question:\n${userMessage}` }],
-              },
-            ],
-            generationConfig: {
-              temperature: 0.2,
-              maxOutputTokens: 1024,
-            },
-          }),
+    try {
+      if (cfg.provider === 'gemini') {
+        const modelsToTry = Array.from(new Set([cfg.model, 'gemini-2.5-flash', 'gemini-2.0-flash']));
+        const contents: Array<{ role: 'user' | 'model'; parts: Array<{ text: string }> }> = [];
+
+        if (options?.history && options.history.length > 0) {
+          for (const turn of options.history.slice(-6)) {
+            contents.push({
+              role: turn.role === 'assistant' ? 'model' : 'user',
+              parts: [{ text: turn.content }],
+            });
+          }
+        }
+        contents.push({
+          role: 'user',
+          parts: [{ text: userMessage }],
         });
 
-        if (!res.ok) {
-          const errText = await res.text();
-          this.logger.warn(`Gemini API error (${res.status}): ${errText}`);
-          return null;
-        }
+        for (const model of modelsToTry) {
+          const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${cfg.apiKey}`;
+          const generationConfig: any = {
+            temperature: options?.jsonMode ? 0.2 : 0.35,
+            maxOutputTokens: maxTokens,
+          };
+          if (options?.jsonMode) {
+            generationConfig.responseMimeType = 'application/json';
+          }
 
-        const json = await res.json();
-        const candidate = json.candidates?.[0]?.content?.parts?.[0]?.text;
-        return candidate || null;
+          const res = await fetch(url, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              systemInstruction: { parts: [{ text: systemPrompt }] },
+              contents,
+              generationConfig,
+            }),
+          });
+
+          if (res.ok) {
+            const json = await res.json();
+            const candidate = json.candidates?.[0]?.content?.parts?.[0]?.text;
+            if (candidate) {
+              return { text: candidate, provider: `gemini:${model}` };
+            }
+          } else {
+            const errText = await res.text();
+            this.logger.warn(`Gemini API error (${model}, ${res.status}): ${errText.slice(0, 200)}`);
+            if (res.status !== 404) break;
+          }
+        }
+        return null;
       }
 
-      if (provider === 'openai' || process.env.OPENAI_API_KEY) {
-        const model = process.env.AI_MODEL || 'gpt-4o-mini';
-        const url = 'https://api.openai.com/v1/chat/completions';
+      if (cfg.provider === 'groq' || cfg.provider === 'openai') {
+        const url =
+          cfg.provider === 'groq'
+            ? 'https://api.groq.com/openai/v1/chat/completions'
+            : 'https://api.openai.com/v1/chat/completions';
+
+        const messages: Array<{ role: string; content: string }> = [
+          { role: 'system', content: systemPrompt },
+          ...(options?.history || []).slice(-6),
+          { role: 'user', content: userMessage },
+        ];
+
+        const bodyPayload: any = {
+          model: cfg.model,
+          messages,
+          temperature: options?.jsonMode ? 0.2 : 0.35,
+          max_tokens: maxTokens,
+        };
+        if (options?.jsonMode) {
+          bodyPayload.response_format = { type: 'json_object' };
+        }
 
         const res = await fetch(url, {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
-            Authorization: `Bearer ${apiKey}`,
+            Authorization: `Bearer ${cfg.apiKey}`,
           },
-          body: JSON.stringify({
-            model,
-            messages: [
-              { role: 'system', content: systemPrompt },
-              { role: 'user', content: userMessage },
-            ],
-            temperature: 0.2,
-          }),
+          body: JSON.stringify(bodyPayload),
         });
 
         if (!res.ok) {
-          this.logger.warn(`OpenAI API error (${res.status})`);
+          this.logger.warn(`${cfg.provider} API error (${res.status})`);
           return null;
         }
 
         const json = await res.json();
-        return json.choices?.[0]?.message?.content || null;
+        const text = json.choices?.[0]?.message?.content;
+        return text ? { text, provider: `${cfg.provider}:${cfg.model}` } : null;
       }
     } catch (err: any) {
-      this.logger.warn(`LLM invocation failed, using database RAG synthesis: ${err.message}`);
+      this.logger.warn(`LLM invocation failed, using smart campus synthesis: ${err.message}`);
     }
 
     return null;
   }
 
-  // ── 1. AI Campus Assistant (Role-Authorized Querying with Grounded RAG) ──
-  async processQuery(userId: string, role: string, message: string, ipAddress?: string) {
-    const q = message.trim();
+  private parseJsonSafely<T>(raw: string): T | null {
+    try {
+      const cleaned = raw
+        .replace(/^```json\s*/i, '')
+        .replace(/^```\s*/i, '')
+        .replace(/```\s*$/i, '')
+        .trim();
+      return JSON.parse(cleaned) as T;
+    } catch {
+      return null;
+    }
+  }
+
+  // ── Full Student Activity & Profile Context Loader ──
+  private async loadStudentFullContext(userId: string) {
+    const student = await this.prisma.student.findUnique({
+      where: { userId },
+      include: {
+        user: true,
+        department: true,
+        regulation: true,
+        section: true,
+        skillProfile: true,
+        projects: { orderBy: { createdAt: 'desc' } },
+        certifications: { orderBy: { createdAt: 'desc' } },
+        experiences: { orderBy: { startDate: 'desc' } },
+        achievements: { orderBy: { createdAt: 'desc' } },
+        codeStreaks: true,
+        codeSubmissions: {
+          where: { status: 'ACCEPTED' },
+          select: { problemId: true, language: true },
+        },
+        skillEnrollments: { include: { course: true } },
+        clubMemberships: { include: { club: true } },
+        attendanceRecords: {
+          include: { attendanceSession: { include: { courseOffering: { include: { subject: true } } } } },
+        },
+        marks: {
+          where: { status: 'RELEASED' },
+          include: { subject: true, semester: true },
+        },
+        feeDues: true,
+      },
+    });
+
+    if (!student) return null;
+
+    const totalAtt = student.attendanceRecords.length;
+    const presentAtt = student.attendanceRecords.filter((r) => r.status === 'PRESENT' || r.status === 'OD').length;
+    const attPct = totalAtt > 0 ? Math.round((presentAtt / totalAtt) * 100) : 100;
+
+    const solvedProblemIds = Array.from(new Set(student.codeSubmissions.map((s) => s.problemId)));
+    const codingLanguages = Array.from(new Set(student.codeSubmissions.map((s) => s.language)));
+
+    const releasedMarks = student.marks.map((m) => ({
+      code: m.subject.code,
+      title: m.subject.title,
+      internal: m.internal ?? 0,
+      external: m.external ?? 0,
+      final: m.final ?? ((m.internal ?? 0) + (m.external ?? 0)),
+    }));
+    const avgScore =
+      releasedMarks.length > 0
+        ? Math.round(releasedMarks.reduce((acc, m) => acc + m.final, 0) / releasedMarks.length)
+        : null;
+    const estimatedCgpa = avgScore !== null ? Number(Math.min(10, Math.max(5, avgScore / 9.5)).toFixed(2)) : null;
+
+    const pendingFee = student.feeDues.reduce((acc, curr) => acc + curr.balanceDue, 0);
+
+    const activeDrives = await this.prisma.placementDrive.findMany({
+      where: { isActive: true },
+      orderBy: { packageLPA: 'desc' },
+      take: 6,
+    });
+
+    const activeSkillCourses = await this.prisma.skillCourse.findMany({
+      where: { isActive: true },
+      take: 8,
+    });
+
+    return {
+      student,
+      attPct,
+      totalAtt,
+      presentAtt,
+      solvedProblemsCount: solvedProblemIds.length,
+      codingLanguages,
+      releasedMarks,
+      avgScore,
+      estimatedCgpa,
+      pendingFee,
+      activeDrives,
+      activeSkillCourses,
+    };
+  }
+
+  // ── 0. AI Engine Status Endpoint ──
+  async getAiStatus(userId: string, role: string) {
+    const cfg = this.resolveLlmConfig();
+    let profileSnapshot: any = null;
+
+    if (role === 'STUDENT') {
+      const ctx = await this.loadStudentFullContext(userId);
+      if (ctx) {
+        const { student, attPct, solvedProblemsCount, estimatedCgpa } = ctx;
+        profileSnapshot = {
+          name: student.user.name,
+          rollNo: student.rollNo,
+          department: student.department.code,
+          year: student.currentYear,
+          semester: student.currentSemester,
+          skillsCount: (student.skillProfile?.primarySkills?.length || 0) + (student.skillProfile?.secondarySkills?.length || 0),
+          projectsCount: student.projects.length,
+          certificationsCount: student.certifications.length,
+          experiencesCount: student.experiences.length,
+          achievementsCount: student.achievements.length,
+          solvedProblemsCount,
+          attendancePct: attPct,
+          estimatedCgpa,
+        };
+      }
+    }
+
+    return {
+      llmActive: cfg.active,
+      provider: cfg.provider,
+      model: cfg.model,
+      profileSnapshot,
+    };
+  }
+
+  // ── 1. AI Campus Assistant (Role-Authorized Multi-Turn RAG) ──
+  async processQuery(
+    userId: string,
+    role: string,
+    message: string,
+    ipAddress?: string,
+    history?: Array<{ role: 'user' | 'assistant'; content: string }>,
+  ) {
+    const q = (message || '').trim();
     const citations: Citation[] = [];
     let contextData = '';
     let defaultAnswer = '';
 
     if (role === 'STUDENT') {
-      const student = await this.prisma.student.findUnique({
-        where: { userId },
-        include: {
-          user: true,
-          department: true,
-          regulation: true,
-          section: true,
-          attendanceRecords: {
-            include: { attendanceSession: { include: { courseOffering: { include: { subject: true } } } } },
-          },
-          marks: {
-            where: { status: 'RELEASED' },
-            include: { subject: true, semester: true },
-          },
-          feeDues: true,
-        },
-      });
+      const ctx = await this.loadStudentFullContext(userId);
 
-      if (student) {
-        // Attendance metrics
-        const total = student.attendanceRecords.length;
-        const present = student.attendanceRecords.filter((r) => r.status === 'PRESENT' || r.status === 'OD').length;
-        const attPct = total > 0 ? Math.round((present / total) * 100) : 100;
+      if (ctx) {
+        const {
+          student,
+          attPct,
+          totalAtt,
+          presentAtt,
+          solvedProblemsCount,
+          codingLanguages,
+          releasedMarks,
+          estimatedCgpa,
+          pendingFee,
+          activeDrives,
+          activeSkillCourses,
+        } = ctx;
 
-        // Marks summary
-        const passedMarks = student.marks.map((m) => `${m.subject.code} (${m.subject.title}): Internal=${m.internal || 0}, External=${m.external || 0}, Final=${m.final || 0}`);
+        const primarySkills = student.skillProfile?.primarySkills || [];
+        const secondarySkills = student.skillProfile?.secondarySkills || [];
+        const allSkills = Array.from(new Set([...primarySkills, ...secondarySkills, ...codingLanguages]));
 
-        // Fee dues summary
-        const pendingFee = student.feeDues.reduce((acc, curr) => acc + curr.balanceDue, 0);
+        const certsText = student.certifications.length > 0
+          ? student.certifications.map((c) => `${c.title} (${c.issuingOrg}${c.credentialId ? ', ID: ' + c.credentialId : ''})`).join('; ')
+          : 'None posted yet';
+        const projectsText = student.projects.length > 0
+          ? student.projects.map((p) => `${p.title} [${p.technologies.join(', ')}]`).join('; ')
+          : 'None added yet';
+        const expText = student.experiences.length > 0
+          ? student.experiences.map((e) => `${e.roleTitle} at ${e.companyOrOrg} (${e.experienceType})`).join('; ')
+          : 'None added yet';
+        const achText = student.achievements.length > 0
+          ? student.achievements.map((a) => `${a.title}${a.positionOrRank ? ' - ' + a.positionOrRank : ''}`).join('; ')
+          : 'None added yet';
+        const marksText = releasedMarks.length > 0
+          ? releasedMarks.map((m) => `${m.code} (${m.title}): Final=${m.final}`).join('; ')
+          : 'No semester marks released yet';
+        const clubsText = student.clubMemberships.length > 0
+          ? student.clubMemberships.map((cm) => `${cm.club.name} (${cm.role})`).join(', ')
+          : 'None';
+        const coursesText = student.skillEnrollments.length > 0
+          ? student.skillEnrollments.map((se) => `${se.course.title} (${se.progressPct}%)`).join(', ')
+          : 'None';
 
         contextData = `
-Student Information:
-- Name: ${student.user.name}
-- Roll No: ${student.rollNo}
-- Department: ${student.department.name} (${student.department.code})
-- Regulation: ${student.regulation?.code || 'R22'}
-- Semester: ${student.currentSemester}
-- Overall Attendance: ${attPct}% (${present}/${total} sessions attended)
-- Released Subject Marks: ${passedMarks.length > 0 ? passedMarks.join('; ') : 'No semester marks released yet'}
+Student Full Profile & Activity:
+- Name: ${student.user.name} | Roll No: ${student.rollNo}
+- Department: ${student.department.name} (${student.department.code}) | Year ${student.currentYear}, Semester ${student.currentSemester} (${student.regulation?.code || 'R22'})
+- Headline / Bio: ${student.skillProfile?.bio || 'Not set'}
+- Technical Skills: ${allSkills.length > 0 ? allSkills.join(', ') : 'Not listed yet'}
+- Certifications Posted (${student.certifications.length}): ${certsText}
+- Projects (${student.projects.length}): ${projectsText}
+- Internships / Experience (${student.experiences.length}): ${expText}
+- Hackathons & Achievements (${student.achievements.length}): ${achText}
+- Campus Activity: Code Arena Solved=${solvedProblemsCount} problems, Streak=${student.codeStreaks?.currentStreak || 0} days (Longest: ${student.codeStreaks?.longestStreak || 0}), Clubs=${clubsText}, Skill Courses=${coursesText}
+- Attendance: ${attPct}% (${presentAtt}/${totalAtt} sessions)
+- Academic Marks: ${marksText}${estimatedCgpa ? ` | Est. CGPA: ${estimatedCgpa}` : ''}
 - Outstanding Fee Dues: ₹${pendingFee.toLocaleString('en-IN')}
+- Available Campus Skill Courses: ${activeSkillCourses.map((c) => `${c.title} [${c.tags}]`).join('; ')}
+- Active Placement Drives: ${activeDrives.map((d) => `${d.companyName} - ${d.role} (${d.packageLPA} LPA, Branches: ${d.eligibleBranches})`).join('; ')}
 `;
 
-        citations.push({
-          type: 'ATTENDANCE_RECORD',
-          id: student.id,
-          title: 'Official Attendance Register',
-          link: '/dashboard/student/attendance',
-        });
-        citations.push({
-          type: 'MARKS_LEDGER',
-          id: student.id,
-          title: 'Examination Grade Sheet',
-          link: '/dashboard/student/marks',
-        });
-        citations.push({
-          type: 'FEES_LEDGER',
-          id: student.id,
-          title: 'Student Fee Ledger',
-          link: '/dashboard/fees',
-        });
+        citations.push(
+          { type: 'PROFILE_STUDIO', id: student.id, title: 'Career Profile & Certificates', link: '/dashboard/student/profile' },
+          { type: 'SKILL_COURSES', id: 'lms', title: 'Campus Skill Courses & LMS', link: '/dashboard/lms' },
+          { type: 'ATTENDANCE_RECORD', id: student.id, title: 'Attendance Register', link: '/dashboard/student/attendance' },
+        );
 
-        // High precision deterministic answer for fallback
+        if (releasedMarks.length > 0) {
+          citations.push({ type: 'MARKS_LEDGER', id: student.id, title: 'Examination Grade Sheet', link: '/dashboard/student/marks' });
+        }
+        if (pendingFee > 0) {
+          citations.push({ type: 'FEES_LEDGER', id: student.id, title: 'Student Fee Ledger', link: '/dashboard/fees' });
+        }
+
+        // Intelligent deterministic synthesis fallback when LLM API key is not configured
         const lower = q.toLowerCase();
-        if (lower.includes('attendance') || lower.includes('percentage') || lower.includes('present') || lower.includes('absent')) {
-          defaultAnswer = `Hello **${student.user.name}**, your verified attendance is **${attPct}%** (${present} attended out of ${total} total sessions).\n\n${attPct >= 75 ? '✅ You are in good academic standing above the university threshold (75%).' : '⚠️ **Warning:** Your attendance is below 75%. Please meet your faculty mentor immediately.'}`;
-        } else if (lower.includes('mark') || lower.includes('result') || lower.includes('grade')) {
-          defaultAnswer = student.marks.length > 0
-            ? `Here are your published semester marks for **${student.user.name}**:\n\n` +
-              student.marks.map((m) => `• **${m.subject.title}** (${m.subject.code}): Internal **${m.internal ?? '-'}**, External **${m.external ?? '-'}**, Final **${m.final ?? '-'}**`).join('\n')
+        if (lower.includes('resume') || lower.includes('cv')) {
+          defaultAnswer =
+            `### Ready to Build Your ATS Resume, **${student.user.name}**!\n\n` +
+            `I have pulled your verified campus data:\n` +
+            `• **Academic**: B.Tech ${student.department.code} (Year ${student.currentYear}, Sem ${student.currentSemester})${estimatedCgpa ? ` • Est. CGPA **${estimatedCgpa}**` : ''}\n` +
+            `• **Skills (${allSkills.length})**: ${allSkills.length > 0 ? allSkills.join(', ') : 'Add skills in Career Profile'}\n` +
+            `• **Projects**: ${student.projects.length} project(s) | **Internships**: ${student.experiences.length}\n` +
+            `• **Posted Certificates**: ${student.certifications.length} verified certificate(s)${student.certifications.length > 0 ? ` (${student.certifications.map((c) => c.title).join(', ')})` : ''}\n` +
+            `• **Campus Activity**: ${solvedProblemsCount} Code Arena solutions, ${student.achievements.length} hackathon/award entries, ${student.clubMemberships.length} club membership(s)\n\n` +
+            `👉 Switch to the **AI Auto-Resume Studio** tab right above to auto-generate your recruiter-ready resume and download it as a clean **.PDF** or **.DOC** document!`;
+        } else if (
+          lower.includes('learn') ||
+          lower.includes('roadmap') ||
+          lower.includes('recommend') ||
+          lower.includes('skill') ||
+          lower.includes('course') ||
+          lower.includes('career') ||
+          lower.includes('prepare')
+        ) {
+          const roadmap = this.buildDeterministicRoadmap(ctx, 'Software & Core Engineer');
+          defaultAnswer =
+            `### Personalized Learning Recommendations for **${student.user.name}** (${student.department.code}, Year ${student.currentYear})\n\n` +
+            `**Recommended Track**: ${roadmap.recommendedTrack}\n` +
+            `${roadmap.currentLevelAssessment}\n\n` +
+            `**Top Skills You Should Learn Next:**\n` +
+            roadmap.prioritySkillsToLearn
+              .slice(0, 3)
+              .map((s, idx) => `${idx + 1}. **${s.skill}** (${s.priority} Priority • ~${s.estimatedWeeks} weeks) — ${s.reason}`)
+              .join('\n') +
+            `\n\n**Recommended Certifications Based on Your Profile:**\n` +
+            roadmap.nextCertifications.slice(0, 3).map((c) => `• **${c.title}** (${c.provider}) — ${c.whyItHelps}`).join('\n') +
+            `\n\n👉 Open the **What to Learn Roadmap** tab above to see your full multi-phase study plan, matching campus courses, and placement drives!`;
+        } else if (lower.includes('certif')) {
+          defaultAnswer =
+            student.certifications.length > 0
+              ? `You currently have **${student.certifications.length} certificate(s)** posted on your profile:\n\n` +
+                student.certifications
+                  .map((c, i) => `${i + 1}. **${c.title}** — Issued by *${c.issuingOrg}*${c.credentialId ? ` (ID: \`${c.credentialId}\`)` : ''}`)
+                  .join('\n') +
+                `\n\nAll of these are automatically formatted into your **Certifications & Credentials** section inside the **AI Auto-Resume Studio** tab!`
+              : `You haven't posted any certificates yet! Go to **Professional Profile → Certifications** and post your NPTEL, AWS, Coursera, or Workshop certificates — I will automatically include them in your generated ATS Resume and recommend next certifications.`;
+        } else if (lower.includes('attendance') || lower.includes('percentage') || lower.includes('present') || lower.includes('absent')) {
+          defaultAnswer = `Hello **${student.user.name}**, your verified attendance is **${attPct}%** (${presentAtt} attended out of ${totalAtt} total sessions).\n\n${attPct >= 75 ? '✅ You are in good academic standing above the university threshold (75%).' : '⚠️ **Warning:** Your attendance is below 75%. Please meet your faculty mentor immediately.'}`;
+        } else if (lower.includes('mark') || lower.includes('result') || lower.includes('grade') || lower.includes('cgpa')) {
+          defaultAnswer = releasedMarks.length > 0
+            ? `Here are your published semester marks for **${student.user.name}**${estimatedCgpa ? ` (Estimated CGPA: **${estimatedCgpa}**)` : ''}:\n\n` +
+              releasedMarks.map((m) => `• **${m.title}** (${m.code}): Internal **${m.internal}**, External **${m.external}**, Final **${m.final}**`).join('\n')
             : `No semester examination marks have been officially published yet for your account.`;
         } else if (lower.includes('fee') || lower.includes('due') || lower.includes('receipt') || lower.includes('pay')) {
           defaultAnswer = pendingFee > 0
-            ? `Your currently recorded outstanding fee balance is **₹${pendingFee.toLocaleString('en-IN')}**. You can clear dues or download receipts from the fee portal.`
+            ? `Your currently recorded outstanding fee balance is **₹${pendingFee.toLocaleString('en-IN')}**. You can clear dues or download email receipts from the Fee portal.`
             : `✅ Your institutional fee records are fully cleared with **₹0** outstanding dues.`;
         } else {
-          defaultAnswer = `Hello **${student.user.name}** (${student.rollNo}), B.Tech ${student.department.code}. Your overall attendance is **${attPct}%** and outstanding balance is **₹${pendingFee.toLocaleString('en-IN')}**. Let me know if you would like details on attendance, marks, timetable, assignments, or campus announcements.`;
+          defaultAnswer =
+            `Hello **${student.user.name}** (${student.rollNo} • ${student.department.code} Year ${student.currentYear})!\n\n` +
+            `Here is your live campus & career snapshot:\n` +
+            `• **Attendance**: ${attPct}% | **Fee Dues**: ₹${pendingFee.toLocaleString('en-IN')}\n` +
+            `• **Portfolio**: ${allSkills.length} skills, ${student.projects.length} projects, ${student.certifications.length} posted certificates, ${solvedProblemsCount} Code Arena problems solved\n\n` +
+            `Ask me to:\n` +
+            `1. **"Build my ATS resume"** or open the **AI Auto-Resume Studio** tab to download a real PDF resume built from your profile & certificates.\n` +
+            `2. **"What should I learn next?"** for a personalized skill & certification roadmap.\n` +
+            `3. Check your **attendance, marks, placement drives, or fees**.`;
         }
       }
     } else if (role === 'FACULTY' || role === 'HOD') {
@@ -229,17 +616,20 @@ Faculty Information:
       defaultAnswer = `Welcome to V-Connect 2.0 AI Campus Assistant. You are logged in with role **${role}**. How can I assist you with institutional records today?`;
     }
 
-    const systemPrompt = `You are V-Connect 2.0 AI Campus Assistant for Vignan Institute of Technology and Science (Autonomous).
-Provide a concise, professional, and helpful response to the user.
-Use ONLY the verified institutional records provided in the context below.
-Never expose private data of another student. Do not invent grades, attendances, or achievements.
-Context:
+    const systemPrompt = `You are V-Connect 2.0 Smart Campus & Career AI Assistant for Vignan Institute of Technology and Science (Autonomous), Deshmukhi, Hyderabad.
+Your responsibilities:
+1. Help students build and improve their ATS resumes using their verified projects, internships, posted certificates, coding activity, clubs, and academic scores.
+2. Recommend specifically what skills, technologies, projects, and certifications to learn next based on their department, semester, current skills, weak/strong subjects, and active campus placement drives.
+3. Answer institutional queries accurately using ONLY the verified records provided below. Never invent grades, attendances, certificates, or projects that are not in the context.
+Format answers cleanly with concise headings and bullet points.
+
+Verified Institutional & Student Context:
 ${contextData}`;
 
-    const llmAnswer = await this.callExternalLlm(systemPrompt, q);
-    const finalAnswer = llmAnswer || defaultAnswer;
+    const llmResult = await this.callExternalLlm(systemPrompt, q, { history });
+    const finalAnswer = llmResult?.text || defaultAnswer;
+    const activeProvider = llmResult?.provider || 'campus-rag-engine';
 
-    // Persist AI Audit Log for institutional compliance
     try {
       await this.prisma.aiAuditLog.create({
         data: {
@@ -256,116 +646,645 @@ ${contextData}`;
       answer: finalAnswer,
       citations,
       intent: 'AUTHORIZED_CAMPUS_ASSISTANT',
-      provider: process.env.AI_PROVIDER || 'gemini',
+      provider: activeProvider,
+      llmActive: Boolean(llmResult),
     };
   }
 
-  // ── 2. AI Student Profile Review & Skill-Gap Analysis ──
-  async reviewStudentProfile(userId: string): Promise<ProfileReviewResult> {
-    const student = await this.prisma.student.findUnique({
-      where: { userId },
-      include: {
-        user: true,
-        department: true,
-        skillProfile: true,
-        certifications: true,
-        projects: true,
-        experiences: true,
-        achievements: true,
-        marks: { where: { status: 'RELEASED' } },
+  // ── 2. Automated ATS Resume Synthesis from Profile, Activity & Posted Certificates ──
+  async generateStudentResume(
+    userId: string,
+    targetRole = 'Software Engineer / Full-Stack Developer',
+    customInstructions?: string,
+  ): Promise<GeneratedResumeData> {
+    const ctx = await this.loadStudentFullContext(userId);
+    if (!ctx) throw new NotFoundException('Student profile not found');
+
+    const { student, attPct, solvedProblemsCount, codingLanguages, releasedMarks, estimatedCgpa } = ctx;
+    const primarySkills = student.skillProfile?.primarySkills || [];
+    const secondarySkills = student.skillProfile?.secondarySkills || [];
+    const allSkills = Array.from(new Set([...primarySkills, ...secondarySkills, ...codingLanguages]));
+
+    const fallbackResume = this.buildDeterministicResume(ctx, targetRole);
+
+    const promptPayload = {
+      targetRole,
+      customInstructions: customInstructions || '',
+      student: {
+        name: student.user.name,
+        rollNo: student.rollNo,
+        email: student.user.email,
+        phone: student.studentPhone || student.user.phone || '',
+        city: student.city || 'Hyderabad',
+        state: student.state || 'Telangana',
+        department: student.department.name,
+        departmentCode: student.department.code,
+        currentYear: student.currentYear,
+        currentSemester: student.currentSemester,
+        batch: `${student.batchStartYear} - ${student.batchEndYear}`,
+        regulation: student.regulation?.code || 'R22',
+        estimatedCgpa,
+        attendancePct: attPct,
+        bio: student.skillProfile?.bio || '',
+        links: {
+          github: student.skillProfile?.githubUrl || '',
+          linkedin: student.skillProfile?.linkedinUrl || '',
+          portfolio: student.skillProfile?.portfolioUrl || '',
+        },
+        skills: allSkills,
+        certifications: student.certifications.map((c) => ({
+          title: c.title,
+          issuingOrg: c.issuingOrg,
+          issueDate: c.issueDate ? new Date(c.issueDate).toISOString().slice(0, 10) : '',
+          credentialId: c.credentialId || '',
+          credentialUrl: c.credentialUrl || '',
+        })),
+        projects: student.projects.map((p) => ({
+          title: p.title,
+          description: p.description,
+          problemStatement: p.problemStatement || '',
+          technologies: p.technologies,
+          category: p.projectCategory,
+          teamRole: p.teamRole || '',
+          githubUrl: p.githubUrl || '',
+          liveUrl: p.liveUrl || '',
+        })),
+        experiences: student.experiences.map((e) => ({
+          companyOrOrg: e.companyOrOrg,
+          roleTitle: e.roleTitle,
+          experienceType: e.experienceType,
+          startDate: new Date(e.startDate).toISOString().slice(0, 7),
+          endDate: e.isCurrent ? 'Present' : e.endDate ? new Date(e.endDate).toISOString().slice(0, 7) : 'Completed',
+          description: e.description || '',
+        })),
+        achievements: student.achievements.map((a) => ({
+          title: a.title,
+          category: a.category,
+          eventName: a.eventName || '',
+          positionOrRank: a.positionOrRank || '',
+        })),
+        campusActivity: {
+          codeArenaSolved: solvedProblemsCount,
+          currentStreakDays: student.codeStreaks?.currentStreak || 0,
+          longestStreakDays: student.codeStreaks?.longestStreak || 0,
+          clubs: student.clubMemberships.map((cm) => `${cm.club.name} (${cm.role})`),
+          skillCourses: student.skillEnrollments.map((se) => `${se.course.title} (${se.progressPct}%)`),
+          topSubjects: releasedMarks.sort((a, b) => b.final - a.final).slice(0, 4).map((m) => m.title),
+        },
       },
+    };
+
+    const systemPrompt = `You are an expert Technical Recruiter and ATS Resume Writer for engineering students.
+Given the verified student data JSON below, generate a complete, ATS-optimized resume JSON strictly matching the schema.
+Rules:
+1. NEVER invent fake companies, fake projects, fake certificates, or fake degrees. Use ONLY the student's real records, projects, certifications, and campus activities.
+2. Rewrite project descriptions and internship descriptions into 2-3 concise, high-impact ATS bullet points starting with strong action verbs (Architected, Engineered, Implemented, Optimized, Automated, Deployed).
+3. Include ALL posted certifications cleanly in the certifications array.
+4. Include Code Arena solved problems, coding streak, clubs, skill courses, and hackathons in achievementsAndActivity.
+5. Group technicalSkills smartly into languages, frameworksAndLibraries, databasesAndCloud, toolsAndCore.
+6. Return valid JSON ONLY with keys:
+{
+  "professionalSummary": string,
+  "headline": string,
+  "technicalSkills": { "languages": string[], "frameworksAndLibraries": string[], "databasesAndCloud": string[], "toolsAndCore": string[] },
+  "experience": [{ "role": string, "organization": string, "period": string, "type": string, "bullets": string[] }],
+  "projects": [{ "title": string, "techStack": string[], "role": string, "githubUrl": string, "liveUrl": string, "bullets": string[] }],
+  "achievementsAndActivity": string[],
+  "atsAnalysis": { "score": number, "strengths": string[], "improvements": string[], "keywordsMatched": string[] }
+}`;
+
+    const llmResult = await this.callExternalLlm(
+      systemPrompt,
+      JSON.stringify(promptPayload),
+      { jsonMode: true, maxTokens: 3072 },
+    );
+
+    if (llmResult) {
+      const parsed = this.parseJsonSafely<any>(llmResult.text);
+      if (parsed && parsed.professionalSummary) {
+        return {
+          ...fallbackResume,
+          header: {
+            ...fallbackResume.header,
+            headline: parsed.headline || fallbackResume.header.headline,
+          },
+          professionalSummary: parsed.professionalSummary,
+          technicalSkills: parsed.technicalSkills || fallbackResume.technicalSkills,
+          experience: Array.isArray(parsed.experience) && parsed.experience.length > 0 ? parsed.experience : fallbackResume.experience,
+          projects: Array.isArray(parsed.projects) && parsed.projects.length > 0 ? parsed.projects : fallbackResume.projects,
+          achievementsAndActivity: Array.isArray(parsed.achievementsAndActivity) && parsed.achievementsAndActivity.length > 0
+            ? parsed.achievementsAndActivity
+            : fallbackResume.achievementsAndActivity,
+          atsAnalysis: parsed.atsAnalysis || fallbackResume.atsAnalysis,
+          generatedBy: llmResult.provider,
+          generatedAt: new Date().toISOString(),
+        };
+      }
+    }
+
+    return fallbackResume;
+  }
+
+  private buildDeterministicResume(ctx: any, targetRole: string): GeneratedResumeData {
+    const { student, attPct, solvedProblemsCount, codingLanguages, releasedMarks, estimatedCgpa } = ctx;
+    const primarySkills = student.skillProfile?.primarySkills || [];
+    const secondarySkills = student.skillProfile?.secondarySkills || [];
+    const allSkills = Array.from(new Set<string>([...primarySkills, ...secondarySkills, ...codingLanguages]));
+
+    // Smart skill categorization
+    const langSet = ['python', 'java', 'c', 'c++', 'javascript', 'typescript', 'go', 'rust', 'kotlin', 'swift', 'verilog', 'matlab', 'r', 'php'];
+    const fwSet = ['react', 'next.js', 'nextjs', 'angular', 'vue', 'node', 'node.js', 'express', 'nestjs', 'django', 'flask', 'fastapi', 'spring', 'tailwind', 'flutter', 'tensorflow', 'pytorch', 'pandas', 'numpy'];
+    const dbCloudSet = ['sql', 'postgresql', 'postgres', 'mysql', 'mongodb', 'redis', 'firebase', 'aws', 'azure', 'gcp', 'docker', 'kubernetes', 'prisma', 'supabase', 'vercel'];
+
+    const languages: string[] = [];
+    const frameworksAndLibraries: string[] = [];
+    const databasesAndCloud: string[] = [];
+    const toolsAndCore: string[] = [];
+
+    for (const sk of allSkills) {
+      const lower = sk.toLowerCase();
+      if (langSet.some((k) => lower === k || lower.includes(k))) languages.push(sk);
+      else if (fwSet.some((k) => lower.includes(k))) frameworksAndLibraries.push(sk);
+      else if (dbCloudSet.some((k) => lower.includes(k))) databasesAndCloud.push(sk);
+      else toolsAndCore.push(sk);
+    }
+
+    if (languages.length === 0 && student.department.code.includes('CS')) {
+      toolsAndCore.push('Data Structures & Algorithms', 'Object-Oriented Programming');
+    }
+
+    const summaryParts = [
+      `Detail-oriented B.Tech ${student.department.name} (${student.department.code}) Year ${student.currentYear} undergraduate targeting ${targetRole} roles`,
+    ];
+    if (allSkills.length > 0) {
+      summaryParts.push(`with hands-on proficiency in ${allSkills.slice(0, 6).join(', ')}`);
+    }
+    if (student.projects.length > 0 || student.certifications.length > 0) {
+      summaryParts.push(
+        `Proven track record across ${student.projects.length} technical project(s), ${student.certifications.length} verified certification(s)${solvedProblemsCount > 0 ? `, and ${solvedProblemsCount} algorithmic challenges solved on Code Arena` : ''}.`,
+      );
+    } else {
+      summaryParts.push(`eager to apply strong academic foundations${estimatedCgpa ? ` (${estimatedCgpa} Est. CGPA)` : ''} and engineering problem-solving to real-world systems.`);
+    }
+
+    const educationHighlights: string[] = [
+      `Relevant Coursework: ${releasedMarks.slice(0, 4).map((m: any) => m.title).join(', ') || `${student.department.code} Core Curriculum (${student.regulation?.code || 'R22'})`}`,
+      `Verified Campus Attendance Standing: ${attPct}%`,
+    ];
+
+    const experience = student.experiences.map((e: any) => {
+      const startStr = new Date(e.startDate).toLocaleDateString('en-US', { month: 'short', year: 'numeric' });
+      const endStr = e.isCurrent ? 'Present' : e.endDate ? new Date(e.endDate).toLocaleDateString('en-US', { month: 'short', year: 'numeric' }) : 'Completed';
+      const rawDesc = (e.description || '').trim();
+      const bullets = rawDesc
+        ? rawDesc.split(/\.\s+|\n+/).map((s: string) => s.trim()).filter(Boolean).map((s: string) => (s.endsWith('.') ? s : `${s}.`))
+        : [`Contributed as ${e.roleTitle} at ${e.companyOrOrg} delivering production engineering tasks and team milestones.`];
+      return {
+        role: e.roleTitle,
+        organization: e.companyOrOrg,
+        period: `${startStr} – ${endStr}`,
+        type: e.experienceType,
+        bullets,
+      };
     });
 
-    if (!student) {
+    const projects = student.projects.map((p: any) => {
+      const techStack = Array.isArray(p.technologies) ? p.technologies : [];
+      const bullets: string[] = [];
+      if (p.description) {
+        bullets.push(`Engineered ${p.title}: ${p.description.trim().replace(/\.$/, '')}.`);
+      }
+      if (p.problemStatement) {
+        bullets.push(`Addressed real-world problem: ${p.problemStatement.trim().replace(/\.$/, '')}.`);
+      }
+      if (techStack.length > 0) {
+        bullets.push(`Implemented core architecture using ${techStack.join(', ')}${p.teamRole ? ` serving as ${p.teamRole}` : ''}.`);
+      }
+      return {
+        title: p.title,
+        techStack,
+        role: p.teamRole || p.projectCategory,
+        githubUrl: p.githubUrl || undefined,
+        liveUrl: p.liveUrl || undefined,
+        bullets,
+      };
+    });
+
+    const certifications = student.certifications.map((c: any) => ({
+      title: c.title,
+      issuingOrg: c.issuingOrg,
+      issueDate: c.issueDate ? new Date(c.issueDate).toLocaleDateString('en-US', { month: 'short', year: 'numeric' }) : undefined,
+      credentialId: c.credentialId || undefined,
+      credentialUrl: c.credentialUrl || undefined,
+    }));
+
+    const achievementsAndActivity: string[] = [];
+    for (const a of student.achievements) {
+      achievementsAndActivity.push(
+        `${a.title}${a.positionOrRank ? ` (${a.positionOrRank})` : ''}${a.eventName ? ` — ${a.eventName}` : ''}`,
+      );
+    }
+    if (solvedProblemsCount > 0) {
+      achievementsAndActivity.push(
+        `Solved ${solvedProblemsCount} algorithmic coding challenge(s) in Vignan Code Arena${student.codeStreaks?.longestStreak ? ` (Longest Streak: ${student.codeStreaks.longestStreak} days)` : ''}.`,
+      );
+    }
+    for (const cm of student.clubMemberships) {
+      achievementsAndActivity.push(`Active ${cm.role} in ${cm.club.name} (${cm.club.category} Campus Club).`);
+    }
+    for (const se of student.skillEnrollments) {
+      achievementsAndActivity.push(`Enrolled in campus skill track "${se.course.title}" (${se.progressPct}% completed).`);
+    }
+
+    // Compute realistic ATS Score
+    let atsScore = 35;
+    const strengths: string[] = [];
+    const improvements: string[] = [];
+    if (allSkills.length >= 4) { atsScore += 15; strengths.push(`${allSkills.length} technical skills mapped into ATS skill groups.`); }
+    else improvements.push('Add at least 5 core technical skills in your Career Profile to improve keyword matching.');
+
+    if (projects.length >= 2) { atsScore += 20; strengths.push(`${projects.length} projects structured with action-oriented engineering bullets.`); }
+    else if (projects.length === 1) { atsScore += 10; improvements.push('Add a 2nd deployed project with GitHub/Live URL to stand out.'); }
+    else improvements.push('Add at least 1-2 projects in your Career Profile so recruiters see hands-on work.');
+
+    if (certifications.length >= 1) { atsScore += 15; strengths.push(`${certifications.length} verified certification(s) automatically embedded.`); }
+    else improvements.push('Post at least 1 industry or NPTEL/AWS/Coursera certificate in Profile → Certifications.');
+
+    if (experience.length >= 1) { atsScore += 10; strengths.push(`Includes verified internship/organization experience.`); }
+    else improvements.push('Add internship, freelance, or club leadership experience if applicable.');
+
+    if (student.skillProfile?.githubUrl || student.skillProfile?.linkedinUrl) { atsScore += 5; }
+    else improvements.push('Add GitHub and LinkedIn profile URLs in Career Profile.');
+
+    return {
+      header: {
+        fullName: student.user.name,
+        rollNo: student.rollNo,
+        email: student.user.email,
+        phone: student.studentPhone || student.user.phone || '+91 —',
+        location: [student.city || 'Hyderabad', student.state || 'Telangana'].filter(Boolean).join(', '),
+        branch: `B.Tech ${student.department.name} (${student.department.code})`,
+        headline: student.skillProfile?.bio || `${targetRole} | B.Tech ${student.department.code} Undergraduate`,
+        links: {
+          github: student.skillProfile?.githubUrl || undefined,
+          linkedin: student.skillProfile?.linkedinUrl || undefined,
+          portfolio: student.skillProfile?.portfolioUrl || undefined,
+        },
+      },
+      professionalSummary: summaryParts.join('. ').replace(/\.\./g, '.'),
+      education: [
+        {
+          institution: 'Vignan Institute of Technology and Science (Autonomous), Hyderabad',
+          degree: `Bachelor of Technology (B.Tech) in ${student.department.name}`,
+          period: `${student.batchStartYear} – ${student.batchEndYear}`,
+          scoreLabel: estimatedCgpa ? `Est. CGPA: ${estimatedCgpa} / 10.0 (Sem ${student.currentSemester})` : `Year ${student.currentYear} • Semester ${student.currentSemester}`,
+          highlights: educationHighlights,
+        },
+      ],
+      technicalSkills: {
+        languages,
+        frameworksAndLibraries,
+        databasesAndCloud,
+        toolsAndCore,
+      },
+      experience,
+      projects,
+      certifications,
+      achievementsAndActivity,
+      atsAnalysis: {
+        score: Math.min(98, atsScore),
+        strengths,
+        improvements,
+        keywordsMatched: allSkills.slice(0, 10),
+      },
+      generatedBy: 'smart-synthesizer',
+      targetRole,
+      generatedAt: new Date().toISOString(),
+    };
+  }
+
+  // ── 3. Personalized "What to Learn Next" AI Roadmap ──
+  async generateLearningRoadmap(userId: string, targetRole = 'Industry-Ready Engineer'): Promise<LearningRoadmapResult> {
+    const ctx = await this.loadStudentFullContext(userId);
+    if (!ctx) throw new NotFoundException('Student profile not found');
+
+    const fallback = this.buildDeterministicRoadmap(ctx, targetRole);
+    const { student, solvedProblemsCount, codingLanguages, releasedMarks, estimatedCgpa, activeDrives, activeSkillCourses } = ctx;
+    const allSkills = Array.from(
+      new Set([
+        ...(student.skillProfile?.primarySkills || []),
+        ...(student.skillProfile?.secondarySkills || []),
+        ...codingLanguages,
+      ]),
+    );
+
+    const promptData = {
+      targetRole,
+      department: `${student.department.name} (${student.department.code})`,
+      year: student.currentYear,
+      semester: student.currentSemester,
+      estimatedCgpa,
+      currentSkills: allSkills,
+      postedCertifications: student.certifications.map((c) => `${c.title} (${c.issuingOrg})`),
+      projects: student.projects.map((p) => `${p.title} [${p.technologies.join(', ')}]`),
+      experiences: student.experiences.map((e) => `${e.roleTitle} at ${e.companyOrOrg}`),
+      weakOrLowMarksSubjects: releasedMarks.filter((m) => m.final < 60).map((m) => `${m.title} (${m.final})`),
+      strongSubjects: releasedMarks.filter((m) => m.final >= 75).map((m) => `${m.title} (${m.final})`),
+      codeArenaSolved: solvedProblemsCount,
+      activeDrives: activeDrives.map((d) => `${d.companyName} - ${d.role} (${d.packageLPA} LPA)`),
+    };
+
+    const systemPrompt = `You are an Academic & Career Mentor AI for Vignan Institute of Technology and Science.
+Analyze this student's exact branch, semester, current skills, posted certifications, projects, and exam marks to recommend WHAT THEY SHOULD LEARN NEXT.
+Be specific to their existing profile (never recommend certifications they already posted, and tailor to their branch & targetRole).
+Return valid JSON ONLY matching:
+{
+  "recommendedTrack": string,
+  "currentLevelAssessment": string,
+  "prioritySkillsToLearn": [{ "skill": string, "priority": "HIGH"|"MEDIUM"|"FOUNDATIONAL", "reason": string, "estimatedWeeks": number, "practiceSteps": string[] }],
+  "nextCertifications": [{ "title": string, "provider": string, "whyItHelps": string }],
+  "nextProjectsToBuild": [{ "title": string, "techStack": string[], "outcome": string }],
+  "weeklyActionPlan": [{ "phase": string, "focus": string, "deliverables": string[] }]
+}`;
+
+    const llmResult = await this.callExternalLlm(systemPrompt, JSON.stringify(promptData), {
+      jsonMode: true,
+      maxTokens: 2500,
+    });
+
+    if (llmResult) {
+      const parsed = this.parseJsonSafely<any>(llmResult.text);
+      if (parsed && Array.isArray(parsed.prioritySkillsToLearn)) {
+        return {
+          ...fallback,
+          recommendedTrack: parsed.recommendedTrack || fallback.recommendedTrack,
+          currentLevelAssessment: parsed.currentLevelAssessment || fallback.currentLevelAssessment,
+          prioritySkillsToLearn: parsed.prioritySkillsToLearn,
+          nextCertifications: Array.isArray(parsed.nextCertifications) ? parsed.nextCertifications : fallback.nextCertifications,
+          nextProjectsToBuild: Array.isArray(parsed.nextProjectsToBuild) ? parsed.nextProjectsToBuild : fallback.nextProjectsToBuild,
+          weeklyActionPlan: Array.isArray(parsed.weeklyActionPlan) ? parsed.weeklyActionPlan : fallback.weeklyActionPlan,
+          matchingCampusCourses: activeSkillCourses.map((c) => {
+            const enr = student.skillEnrollments.find((e) => e.courseId === c.id);
+            return {
+              id: c.id,
+              title: c.title,
+              tags: c.tags,
+              description: c.description,
+              enrolled: Boolean(enr),
+              progressPct: enr?.progressPct || 0,
+            };
+          }),
+          generatedBy: llmResult.provider,
+        };
+      }
+    }
+
+    return fallback;
+  }
+
+  private buildDeterministicRoadmap(ctx: any, targetRole: string): LearningRoadmapResult {
+    const { student, solvedProblemsCount, codingLanguages, releasedMarks, estimatedCgpa, activeDrives, activeSkillCourses } = ctx;
+    const deptCode = (student.department?.code || 'CSE').toUpperCase();
+    const allSkills = Array.from(
+      new Set<string>([
+        ...(student.skillProfile?.primarySkills || []),
+        ...(student.skillProfile?.secondarySkills || []),
+        ...codingLanguages,
+      ]),
+    );
+    const lowerSkills = allSkills.map((s) => s.toLowerCase());
+    const certTitlesLower = student.certifications.map((c: any) => c.title.toLowerCase());
+
+    const isCoreHardware = deptCode === 'ECE' || deptCode === 'EEE' || deptCode === 'MECH' || deptCode === 'CIVIL';
+    const isAiBranch = deptCode === 'CSM' || deptCode === 'CSD' || deptCode === 'AI' || lowerSkills.some((s) => s.includes('ml') || s.includes('machine learning') || s.includes('ai'));
+
+    let recommendedTrack = 'Full-Stack Software Engineering & Cloud Systems';
+    if (isAiBranch || targetRole.toLowerCase().includes('data') || targetRole.toLowerCase().includes('ai')) {
+      recommendedTrack = 'AI / Machine Learning & Data Engineering';
+    } else if (isCoreHardware && !targetRole.toLowerCase().includes('software') && !targetRole.toLowerCase().includes('full')) {
+      recommendedTrack = deptCode === 'ECE' || deptCode === 'EEE'
+        ? 'Embedded Systems, IoT & Core VLSI + Python Automation'
+        : 'Core CAD/Simulation + Industrial Automation & Python';
+    }
+
+    const prioritySkillsToLearn: LearningRoadmapResult['prioritySkillsToLearn'] = [];
+
+    if (!lowerSkills.some((s) => s.includes('dsa') || s.includes('data struct') || s.includes('algorithm')) || solvedProblemsCount < 15) {
+      prioritySkillsToLearn.push({
+        skill: 'Data Structures & Problem Solving (DSA)',
+        priority: 'HIGH',
+        reason: `You have solved ${solvedProblemsCount} Code Arena problems so far. Mastering Arrays, Trees, Graphs, and DP unlocks 80%+ of campus placement coding rounds.`,
+        estimatedWeeks: 4,
+        practiceSteps: [
+          'Solve 2 medium problems daily in Vignan Code Arena',
+          'Focus on Sliding Window, Two Pointers, Recursion, and BFS/DFS',
+        ],
+      });
+    }
+
+    if (!isCoreHardware || targetRole.toLowerCase().includes('software')) {
+      if (!lowerSkills.some((s) => s.includes('sql') || s.includes('postgres') || s.includes('mongo') || s.includes('database'))) {
+        prioritySkillsToLearn.push({
+          skill: 'Relational Databases & SQL Modeling (PostgreSQL)',
+          priority: 'HIGH',
+          reason: 'No database engine detected in your skill profile. Backend & Full-Stack interviews heavily test SQL joins, indexing, and schema design.',
+          estimatedWeeks: 2,
+          practiceSteps: ['Design normalized multi-table schemas with foreign keys', 'Practice 30 SQL aggregation and window-function queries'],
+        });
+      }
+      if (!lowerSkills.some((s) => s.includes('docker') || s.includes('aws') || s.includes('cloud') || s.includes('ci/cd'))) {
+        prioritySkillsToLearn.push({
+          skill: 'Cloud Deployment & Containerization (AWS + Docker)',
+          priority: 'MEDIUM',
+          reason: 'Deploying live apps with Docker and cloud hosting separates top shortlisted resumes from static college projects.',
+          estimatedWeeks: 3,
+          practiceSteps: ['Containerize an API with Dockerfile & docker-compose', 'Deploy one full-stack project with live public URL and CI/CD'],
+        });
+      }
+      if (!lowerSkills.some((s) => s.includes('system design') || s.includes('redis') || s.includes('test'))) {
+        prioritySkillsToLearn.push({
+          skill: 'Automated Testing & System Architecture',
+          priority: 'MEDIUM',
+          reason: 'Adding unit/integration tests and caching concepts boosts readiness for higher-package product companies.',
+          estimatedWeeks: 2,
+          practiceSteps: ['Write Jest/PyTest test suites for your REST APIs', 'Learn REST API rate limiting, JWT auth, and Redis caching'],
+        });
+      }
+    } else {
+      prioritySkillsToLearn.push({
+        skill: 'Embedded C / Python Automation & Git',
+        priority: 'HIGH',
+        reason: `Strong differentiator for ${deptCode} students aiming at both core hardware companies and IT product drives.`,
+        estimatedWeeks: 3,
+        practiceSteps: ['Build sensor-to-cloud telemetry scripts in Python', 'Version control all lab/project hardware & firmware code on GitHub'],
+      });
+    }
+
+    const weakSubjects = releasedMarks.filter((m: any) => m.final < 60);
+    if (weakSubjects.length > 0) {
+      prioritySkillsToLearn.push({
+        skill: `Core Academic Reinforcement: ${weakSubjects[0].title}`,
+        priority: 'FOUNDATIONAL',
+        reason: `Your released score in ${weakSubjects[0].title} (${weakSubjects[0].final}) can be strengthened to protect CGPA eligibility for top drives.`,
+        estimatedWeeks: 2,
+        practiceSteps: ['Review past mid-exam papers and LMS lecture notes', 'Complete pending practice quizzes in LMS'],
+      });
+    }
+
+    const nextCertifications: LearningRoadmapResult['nextCertifications'] = [];
+    if (!certTitlesLower.some((t: string) => t.includes('aws') || t.includes('cloud'))) {
+      nextCertifications.push({
+        title: 'AWS Certified Cloud Practitioner (CLF-C02)',
+        provider: 'Amazon Web Services',
+        whyItHelps: 'Validates cloud architecture knowledge and boosts ATS match rate across IT & product roles.',
+      });
+    }
+    if (!certTitlesLower.some((t: string) => t.includes('nptel') || t.includes('dsa') || t.includes('python'))) {
+      nextCertifications.push({
+        title: 'NPTEL Programming, Data Structures & Algorithms',
+        provider: 'IIT / NPTEL SWAYAM',
+        whyItHelps: 'Highly respected by Indian campus recruiters and counts toward institutional honors.',
+      });
+    }
+    if (!certTitlesLower.some((t: string) => t.includes('postgres') || t.includes('sql') || t.includes('oracle'))) {
+      nextCertifications.push({
+        title: 'Oracle / Meta Back-End & Database Developer Certificate',
+        provider: 'Coursera / Oracle',
+        whyItHelps: 'Demonstrates production database and API proficiency on your resume.',
+      });
+    }
+
+    const nextProjectsToBuild = [
+      {
+        title: isAiBranch ? 'AI Document & Resume Intelligence Pipeline' : 'Real-Time Scalable Campus / SaaS Web Platform',
+        techStack: isAiBranch ? ['Python', 'FastAPI', 'PostgreSQL', 'Vector Search'] : ['Next.js', 'TypeScript', 'NestJS / Node.js', 'PostgreSQL'],
+        outcome: 'Add a live deployed URL + GitHub repo with README architecture diagram to your Career Profile.',
+      },
+      {
+        title: 'End-to-End Automated Test & CI/CD Portfolio Build',
+        techStack: ['Docker', 'GitHub Actions', 'REST APIs', 'Unit Testing'],
+        outcome: 'Demonstrates production readiness during technical interviews.',
+      },
+    ];
+
+    const weeklyActionPlan = [
+      {
+        phase: 'Weeks 1–2: Core Foundations & Profile Cleanup',
+        focus: prioritySkillsToLearn[0]?.skill || 'Core Programming & DSA',
+        deliverables: [
+          'Update Bio, GitHub, and LinkedIn links in Career Profile',
+          'Complete 15+ Code Arena problems and document key learnings',
+        ],
+      },
+      {
+        phase: 'Weeks 3–4: Project Architecture & Certification',
+        focus: nextCertifications[0]?.title || 'Cloud & Database Engineering',
+        deliverables: [
+          'Deploy 1 production-grade full-stack or domain project with live demo link',
+          'Earn & upload 1 verified certification in Career Profile → Certifications',
+        ],
+      },
+      {
+        phase: 'Weeks 5–6: ATS Resume Polish & Placement Drives',
+        focus: 'Mock Interviews & Drive Readiness',
+        deliverables: [
+          'Generate final PDF resume in AI Auto-Resume Studio tailored to target drive',
+          'Apply to eligible active Vignan placement drives via Placement Portal',
+        ],
+      },
+    ];
+
+    let strengthScore = 25;
+    if (allSkills.length >= 3) strengthScore += 20;
+    if (student.projects.length >= 1) strengthScore += 20;
+    if (student.certifications.length >= 1) strengthScore += 15;
+    if (student.experiences.length >= 1) strengthScore += 10;
+    if (solvedProblemsCount >= 5) strengthScore += 10;
+
+    const matchingCampusCourses = activeSkillCourses.map((c: any) => {
+      const enr = student.skillEnrollments.find((e: any) => e.courseId === c.id);
+      return {
+        id: c.id,
+        title: c.title,
+        tags: c.tags,
+        description: c.description,
+        enrolled: Boolean(enr),
+        progressPct: enr?.progressPct || 0,
+      };
+    });
+
+    const matchingDrives = activeDrives.map((d: any) => {
+      const branches = (d.eligibleBranches || '').toUpperCase();
+      const branchMatch = !branches || branches.includes('ALL') || branches.includes(deptCode);
+      let match = branchMatch ? 65 : 40;
+      if (allSkills.length >= 3) match += 15;
+      if (student.projects.length >= 1) match += 10;
+      if (student.certifications.length >= 1) match += 5;
+      return {
+        company: d.companyName,
+        role: d.role,
+        packageLPA: d.packageLPA,
+        matchPercentage: Math.min(96, match),
+      };
+    });
+
+    const assessment = `Currently at Year ${student.currentYear} (Sem ${student.currentSemester}) in ${student.department.code}${estimatedCgpa ? ` with Est. CGPA ${estimatedCgpa}` : ''}. You have ${allSkills.length} listed skills, ${student.projects.length} project(s), ${student.certifications.length} posted certificate(s), and ${solvedProblemsCount} Code Arena solutions.`;
+
+    return {
+      recommendedTrack,
+      targetRole,
+      currentLevelAssessment: assessment,
+      profileStrengthScore: Math.min(100, strengthScore),
+      prioritySkillsToLearn,
+      nextCertifications,
+      nextProjectsToBuild,
+      weeklyActionPlan,
+      matchingCampusCourses,
+      matchingDrives,
+      generatedBy: 'smart-synthesizer',
+    };
+  }
+
+  // ── 4. AI Student Profile Review & Skill-Gap Analysis (Existing endpoint upgraded) ──
+  async reviewStudentProfile(userId: string): Promise<ProfileReviewResult> {
+    const ctx = await this.loadStudentFullContext(userId);
+    if (!ctx) {
       throw new NotFoundException('Student profile not found');
     }
+
+    const { student, solvedProblemsCount } = ctx;
+    const roadmap = await this.generateLearningRoadmap(userId, 'Full-Stack / Core Engineer');
 
     const primarySkills = student.skillProfile?.primarySkills || [];
     const secondarySkills = student.skillProfile?.secondarySkills || [];
     const allSkills = [...primarySkills, ...secondarySkills];
     const projectCount = student.projects.length;
     const certCount = student.certifications.length;
-    const expCount = student.experiences.length;
     const hackathonCount = student.achievements.filter((a) => a.category === 'HACKATHON').length;
 
-    // Fetch active placement drives to match
-    const activeDrives = await this.prisma.placementDrive.findMany({
-      where: { isActive: true },
-      take: 4,
-    });
-
-    // Calculate baseline completeness & readiness score
-    let score = 20; // Base info
-    if (allSkills.length >= 3) score += 20;
-    if (projectCount >= 1) score += 20;
-    if (projectCount >= 2) score += 10;
-    if (certCount >= 1) score += 15;
-    if (expCount >= 1) score += 10;
-    if (hackathonCount >= 1) score += 5;
-    score = Math.min(100, score);
-
-    // Identify strengths
     const strengths: string[] = [];
-    if (allSkills.length > 0) strengths.push(`Foundational technical skill set in: ${allSkills.slice(0, 4).join(', ')}`);
+    if (allSkills.length > 0) strengths.push(`Foundational technical skill set in: ${allSkills.slice(0, 5).join(', ')}`);
     if (projectCount > 0) strengths.push(`Demonstrated hands-on experience with ${projectCount} documented technical project(s)`);
     if (hackathonCount > 0) strengths.push(`Competitive initiative with ${hackathonCount} verified hackathon participation(s)`);
-    if (certCount > 0) strengths.push(`${certCount} verified professional certification(s) logged on file`);
+    if (certCount > 0) strengths.push(`${certCount} verified professional certification(s) posted on file`);
+    if (solvedProblemsCount > 0) strengths.push(`${solvedProblemsCount} coding problems solved in Vignan Code Arena`);
     if (strengths.length === 0) strengths.push('Good academic standing in ' + student.department.name);
 
-    // Identify skill gaps
-    const skillGaps: string[] = [];
-    const lowerSkills = allSkills.map((s) => s.toLowerCase());
-    if (!lowerSkills.some((s) => s.includes('cloud') || s.includes('aws') || s.includes('docker'))) {
-      skillGaps.push('Cloud & DevOps deployments (AWS, Docker, CI/CD pipelines)');
-    }
-    if (!lowerSkills.some((s) => s.includes('sql') || s.includes('database') || s.includes('postgres') || s.includes('mongo'))) {
-      skillGaps.push('Production database modeling and indexing (PostgreSQL, MongoDB)');
-    }
-    if (!lowerSkills.some((s) => s.includes('test') || s.includes('jest') || s.includes('tdd'))) {
-      skillGaps.push('Automated unit testing and system integration (Jest, Cypress)');
-    }
-    if (projectCount < 2) {
-      skillGaps.push('Full-stack architecture portfolio (recommend at least 2 deployed applications with live URLs)');
-    }
-
-    // Recommended certifications
-    const recommendedCertifications: string[] = [
-      'AWS Certified Cloud Practitioner or Solutions Architect Associate',
-      'Meta Front-End or Back-End Professional Certificate',
-      'PostgreSQL / Oracle Certified Database Associate',
-      'Kubernetes and Cloud Native Associate (KCNA)',
-    ];
-
-    // Evaluate matching opportunities
-    const eligibleOpportunities = activeDrives.map((d) => {
-      let match = 70;
-      if (allSkills.length >= 3) match += 15;
-      if (projectCount >= 1) match += 10;
-      return {
-        company: d.companyName,
-        role: d.role,
-        packageLPA: d.packageLPA,
-        matchPercentage: Math.min(95, match),
-      };
-    });
-
-    const actionableFeedback: string[] = [
-      'Add live demo deployment URLs (Vercel, Render) and GitHub links to all your portfolio projects.',
-      'Document your specific role and contributions for team projects to highlight leadership and collaboration.',
-      'Complete a cloud deployment certification to stand out in technical shortlists.',
-    ];
-
     return {
-      readinessScore: score,
+      readinessScore: roadmap.profileStrengthScore,
       strengths,
-      skillGaps,
-      recommendedCertifications,
-      eligibleOpportunities,
-      actionableFeedback,
+      skillGaps: roadmap.prioritySkillsToLearn.map((s) => `${s.skill} — ${s.reason}`),
+      recommendedCertifications: roadmap.nextCertifications.map((c) => `${c.title} (${c.provider})`),
+      eligibleOpportunities: roadmap.matchingDrives,
+      actionableFeedback: [
+        'Use the AI Auto-Resume Studio to export your ATS Resume PDF incorporating your latest certificates & projects.',
+        'Add live demo deployment URLs (Vercel, Render) and GitHub links to all your portfolio projects.',
+        ...roadmap.weeklyActionPlan.slice(0, 2).map((w) => `${w.phase}: ${w.deliverables[0]}`),
+      ],
     };
   }
 
-  // ── 3. AI Faculty Talent Discovery (Find Students by Skills/Projects) ──
+  // ── 5. AI Faculty Talent Discovery (Find Students by Skills/Projects) ──
   async searchTalentAi(query: string, departmentId?: string) {
     const qLower = query.toLowerCase().trim();
     const where: any = {};
@@ -385,7 +1304,6 @@ ${contextData}`;
       take: 50,
     });
 
-    // Score candidates based on query matches in skills, projects, and achievements
     const scored = students.map((s) => {
       let matchPoints = 0;
       const matchedAspects: string[] = [];
@@ -406,6 +1324,14 @@ ${contextData}`;
         if (qLower.split(' ').some((word) => word.length > 2 && text.includes(word))) {
           matchPoints += 25;
           matchedAspects.push(`Project: ${p.title}`);
+        }
+      }
+
+      for (const c of s.certifications) {
+        const text = `${c.title} ${c.issuingOrg}`.toLowerCase();
+        if (qLower.split(' ').some((word) => word.length > 2 && text.includes(word))) {
+          matchPoints += 20;
+          matchedAspects.push(`Certificate: ${c.title}`);
         }
       }
 
