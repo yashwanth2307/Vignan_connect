@@ -150,4 +150,29 @@ export class AttendanceController {
   resetSectionAttendance(@Param('sectionId') sectionId: string) {
     return this.service.resetSectionAttendance(sectionId);
   }
+
+  // ── Faculty: Topics Taught Tracking ──
+  @Get('topics')
+  @Roles(UserRole.FACULTY, UserRole.HOD, UserRole.ADMIN)
+  @ApiOperation({ summary: 'List topics taught for allocated course offerings' })
+  listTopicsTaught(@Req() req: any, @Query('courseOfferingId') courseOfferingId?: string) {
+    return this.service.listTopicsTaught(req.user.sub, req.user.role, courseOfferingId);
+  }
+
+  @Post('topics')
+  @Roles(UserRole.FACULTY, UserRole.HOD)
+  @ApiOperation({ summary: 'Log a topic taught for an allocated course offering' })
+  createTopicTaught(
+    @Req() req: any,
+    @Body() body: { courseOfferingId: string; date: string; hourIndex: number; description: string },
+  ) {
+    return this.service.createTopicTaught(req.user.sub, req.user.role, body);
+  }
+
+  @Delete('topics/:id')
+  @Roles(UserRole.FACULTY, UserRole.HOD, UserRole.ADMIN)
+  @ApiOperation({ summary: 'Delete a logged topic taught entry' })
+  deleteTopicTaught(@Req() req: any, @Param('id') id: string) {
+    return this.service.deleteTopicTaught(req.user.sub, req.user.role, id);
+  }
 }

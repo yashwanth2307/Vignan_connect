@@ -557,5 +557,109 @@ export class AttendanceService {
       deletedRecords: deletedRecords.count,
     };
   }
+
+  // ── Faculty Topics Taught CRUD ──
+  async listTopicsTaught(userId: string, role: string, courseOfferingId?: string) {
+    const faculty = await this.prisma.faculty.findUnique({ where: { userId } });
+    if (!faculty && role === 'FACULTY') {
+      return { offerings: [], topics: [] };
+    }
+
+    const offeringWhere: any =
+      role === 'HOD' && faculty?.departmentId
+        ? { subject: { departmentId: faculty.departmentId } }
+        : faculty
+          ? { facultyId: faculty.id }
+          : {};
+
+    const offerings = await this.prisma.courseOffering.findMany({
+      where: offeringWhere,
+      include: {
+        subject: { select: { id: true, code: true, title: true, semesterNumber: true } },
+        section: { select: { id: true, name: true } },
+      },
+      orderBy: [{ subject: { code: 'asc' } }],
+    });
+
+    const allowedOfferingIds = offerings.map((o) => o.id);
+    if (allowedOfferingIds.length === 0) {
+      return { offerings, topics: [] };
+    }
+
+    const topicWhere: any = {
+      courseOfferingId: courseOfferingId
+        ? { in: allowedOfferingIds.filter((id) => id === courseOfferingId) }
+        : { in: allowedOfferingIds },
+    };
+
+    const topics = await this.prisma.topicsTaught.findMany({
+      where: topicWhere,
+      include: {
+        courseOffering: {
+          include: {
+            subject: { select: { code: true, title: true } },
+            section: { select: { name: true } },
+          },
+        },
+        faculty: { include: { user: { select: { name: true } } } },
+      },
+      orderBy: [{ date: 'desc' }, { hourIndex: 'asc' }, { createdAt: 'desc' }],
+    });
+
+    return { offerings, topics };
+  }
+
+  async createTopicTaught(
+    userId: string,
+    role: string,
+    data: { courseOfferingId: string; date: string; hourIndex: number; description: string },
+  ) {
+    if (!data.courseOfferingId || !data.description?.trim()) {
+      throw new BadRequestException('Course offering and topic description are required');
+    }
+
+    const co = await this.prisma.courseOffering.findUnique({
+      where: { id: data.courseOfferingId },
+      include: { faculty: true, subject: true },
+    });
+    if (!co) throw new NotFoundException('Course offering not found');
+
+    const faculty = await this.prisma.faculty.findUnique({ where: { userId } });
+    const isHod = role === 'HOD' && faculty?.departmentId === co.subject.departmentId;
+    if (co.faculty.userId !== userId && !isHod) {
+      throw new ForbiddenException('You can only log topics for your allocated courses');
+    }
+
+    return this.prisma.topicsTaught.create({
+      data: {
+        courseOfferingId: co.id,
+        date: data.date ? new Date(data.date) : new Date(),
+        hourIndex: Math.max(1, Math.min(8, Number(data.hourIndex) || 1)),
+        description: data.description.trim(),
+        facultyId: co.facultyId,
+      },
+      include: {
+        courseOffering: {
+          include: {
+            subject: { select: { code: true, title: true } },
+            section: { select: { name: true } },
+          },
+        },
+      },
+    });
+  }
+
+  async deleteTopicTaught(userId: string, role: string, id: string) {
+    const topic = await this.prisma.topicsTaught.findUnique({
+      where: { id },
+      include: { faculty: true },
+    });
+    if (!topic) throw new NotFoundException('Topic record not found');
+    if (role !== 'ADMIN' && role !== 'HOD' && topic.faculty.userId !== userId) {
+      throw new ForbiddenException('You can only delete topics you logged');
+    }
+    await this.prisma.topicsTaught.delete({ where: { id } });
+    return { message: 'Topic entry deleted' };
+  }
 }
 

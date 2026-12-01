@@ -272,10 +272,15 @@ export class LmsService {
 
     const quiz = await this.prisma.quiz.findUnique({
       where: { id: quizId },
-      include: { questions: true },
+      include: { questions: true, courseOffering: true },
     });
 
     if (!quiz) throw new NotFoundException('Quiz not found');
+    if (quiz.courseOffering.sectionId !== student.sectionId) {
+      throw new ForbiddenException(
+        'You can only attempt quizzes for courses allocated to your section.',
+      );
+    }
 
     let totalScore = 0;
     const evaluatedResponses: any[] = [];
