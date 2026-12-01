@@ -350,6 +350,28 @@ export class PrismaService
       `ALTER TABLE "submissions" ADD COLUMN IF NOT EXISTS "needsReview" BOOLEAN NOT NULL DEFAULT false;`,
       `ALTER TABLE "placement_drives" ADD COLUMN IF NOT EXISTS "opportunityType" TEXT NOT NULL DEFAULT 'PLACEMENT';`,
       `ALTER TABLE "placement_drives" ADD COLUMN IF NOT EXISTS "duration" TEXT;`,
+      `CREATE TABLE IF NOT EXISTS "exam_cell_configs" (
+        "id" TEXT NOT NULL,
+        "academicYear" TEXT NOT NULL,
+        "controllerName" TEXT NOT NULL,
+        "controllerDesignation" TEXT NOT NULL DEFAULT 'Controller of Examinations',
+        "controllerSignatureUrl" TEXT,
+        "institutionSealUrl" TEXT,
+        "institutionName" TEXT NOT NULL DEFAULT 'Vignan Institute of Technology and Science',
+        "institutionCode" TEXT NOT NULL DEFAULT 'VGNT',
+        "autonomousNotice" TEXT NOT NULL DEFAULT '(An Autonomous Institution - Accredited by NAAC with ''A+'' Grade, Approved by AICTE, Affiliated to JNTUH)',
+        "examCenter" TEXT NOT NULL DEFAULT 'Vignan Institute of Technology and Science (Autonomous), Deshmukhi, Hyderabad',
+        "isActive" BOOLEAN NOT NULL DEFAULT true,
+        "updatedBy" TEXT,
+        "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        "updatedAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        CONSTRAINT "exam_cell_configs_pkey" PRIMARY KEY ("id")
+      );`,
+      `ALTER TABLE "hall_tickets" ADD COLUMN IF NOT EXISTS "ticketNumber" TEXT;`,
+      `ALTER TABLE "hall_tickets" ADD COLUMN IF NOT EXISTS "examCenter" TEXT NOT NULL DEFAULT 'Vignan Institute of Technology and Science (Autonomous), Deshmukhi, Hyderabad';`,
+      `ALTER TABLE "hall_tickets" ADD COLUMN IF NOT EXISTS "qrCodeData" TEXT;`,
+      `ALTER TABLE "hall_tickets" ADD COLUMN IF NOT EXISTS "status" TEXT NOT NULL DEFAULT 'PUBLISHED';`,
+      `ALTER TABLE "hall_tickets" ADD COLUMN IF NOT EXISTS "updatedAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP;`,
     ];
 
     for (const sql of ddlStatements) {

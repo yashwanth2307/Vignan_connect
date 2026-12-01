@@ -376,11 +376,15 @@ export class ExamService {
 
   // ── Exam Cell Configuration & Official Signatures ──
   async getExamConfig() {
-    const config = await this.prisma.examCellConfig.findFirst({
-      where: { isActive: true },
-      orderBy: { updatedAt: 'desc' },
-    });
-    if (config) return config;
+    try {
+      const config = await this.prisma.examCellConfig.findFirst({
+        where: { isActive: true },
+        orderBy: { updatedAt: 'desc' },
+      });
+      if (config) return config;
+    } catch {
+      // Fallback safely to institutional defaults if config table is not yet seeded
+    }
 
     return {
       id: 'default-config',
