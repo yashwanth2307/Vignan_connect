@@ -98,24 +98,46 @@ export class FeesService {
     category?: string;
     yearLevel?: number;
     quota?: string;
-    installments: Array<{ installmentNumber: number; dueDate: Date; amount: number; lateFinePerDay?: number }>;
+    installments?: Array<{ installmentNumber: number; dueDate: Date; amount: number; lateFinePerDay?: number }>;
   }) {
+    if (!data.name || !String(data.name).trim()) {
+      throw new BadRequestException('Fee structure name is required');
+    }
+    const parsedTotal = Number(data.totalAmount);
+    if (isNaN(parsedTotal) || parsedTotal < 0) {
+      throw new BadRequestException('Valid totalAmount is required');
+    }
+
+    const defaultDueDate = new Date();
+    defaultDueDate.setMonth(defaultDueDate.getMonth() + 3);
+    const installmentsData =
+      data.installments && data.installments.length > 0
+        ? data.installments.map((inst, idx) => ({
+            installmentNumber: Number(inst.installmentNumber) || idx + 1,
+            dueDate: inst.dueDate ? new Date(inst.dueDate) : defaultDueDate,
+            amount: Number(inst.amount) || 0,
+            lateFinePerDay: Number(inst.lateFinePerDay) || 0,
+          }))
+        : [
+            {
+              installmentNumber: 1,
+              dueDate: defaultDueDate,
+              amount: parsedTotal,
+              lateFinePerDay: 50,
+            },
+          ];
+
     return (this.prisma as any).feeStructure.create({
       data: {
-        name: data.name,
+        name: String(data.name).trim(),
         departmentId: data.departmentId || null,
         academicYear: data.academicYear || '2026-2027',
-        totalAmount: data.totalAmount,
+        totalAmount: parsedTotal,
         category: data.category || 'TUITION',
         yearLevel: data.yearLevel !== undefined ? Number(data.yearLevel) : 1,
         quota: data.quota || 'ALL',
         installments: {
-          create: (data.installments || []).map((inst) => ({
-            installmentNumber: inst.installmentNumber,
-            dueDate: new Date(inst.dueDate),
-            amount: inst.amount,
-            lateFinePerDay: inst.lateFinePerDay || 0,
-          })),
+          create: installmentsData,
         },
       },
       include: { installments: true, department: true },
@@ -138,12 +160,12 @@ export class FeesService {
     if (data.installments && data.installments.length > 0) {
       await (this.prisma as any).feeInstallment.deleteMany({ where: { feeStructureId: id } });
       await (this.prisma as any).feeInstallment.createMany({
-        data: data.installments.map((inst) => ({
+        data: data.installments.map((inst, idx) => ({
           feeStructureId: id,
-          installmentNumber: inst.installmentNumber,
-          dueDate: new Date(inst.dueDate),
-          amount: inst.amount,
-          lateFinePerDay: inst.lateFinePerDay || 0,
+          installmentNumber: Number(inst.installmentNumber) || idx + 1,
+          dueDate: inst.dueDate ? new Date(inst.dueDate) : new Date(),
+          amount: Number(inst.amount) || 0,
+          lateFinePerDay: Number(inst.lateFinePerDay) || 0,
         })),
       });
     }
@@ -152,9 +174,9 @@ export class FeesService {
       where: { id },
       data: {
         name: data.name ?? existing.name,
-        departmentId: data.departmentId !== undefined ? data.departmentId : existing.departmentId,
+        departmentId: data.departmentId !== undefined ? (data.departmentId || null) : existing.departmentId,
         academicYear: data.academicYear ?? existing.academicYear,
-        totalAmount: data.totalAmount !== undefined ? Number(data.totalAmount) : existing.totalAmount,
+        totalAmount: data.totalAmount !== undefined && !isNaN(Number(data.totalAmount)) ? Number(data.totalAmount) : existing.totalAmount,
         category: data.category ?? existing.category,
         yearLevel: data.yearLevel !== undefined ? Number(data.yearLevel) : existing.yearLevel,
         quota: data.quota ?? existing.quota,
@@ -164,6 +186,13 @@ export class FeesService {
   }
 
   async deleteStructure(id: string) {
+    const existing = await (this.prisma as any).feeStructure.findUnique({ where: { id } });
+    if (!existing) throw new NotFoundException('Fee structure not found');
+    // Detach historical payments before deletion so FK never causes a 500 error
+    await this.prisma.feePayment.updateMany({
+      where: { feeStructureId: id },
+      data: { feeStructureId: null },
+    });
     await (this.prisma as any).feeInstallment.deleteMany({ where: { feeStructureId: id } });
     return (this.prisma as any).feeStructure.delete({ where: { id } });
   }
@@ -175,6 +204,13 @@ export class FeesService {
     paymentMode?: string;
     transactionRef?: string;
   }) {
+    if (!studentId) {
+      throw new BadRequestException('Student ID is required');
+    }
+    const parsedAmount = Number(data.amountPaid);
+    if (isNaN(parsedAmount) || parsedAmount <= 0) {
+      throw new BadRequestException('Payment amount must be greater than 0');
+    }
     const student = await this.prisma.student.findUnique({
       where: { id: studentId },
       include: {
@@ -336,30 +372,40 @@ export class FeesService {
     totalCapacity?: number;
     stops: Array<{ stopName: string; arrivalTime: string; pickupFee: number; stopOrder?: number }>;
   }) {
-    const existing = await this.prisma.busRoute.findUnique({
-      where: { routeNumber: data.routeNumber },
-    });
-    if (existing) {
-      throw new BadRequestException(`Route with number ${data.routeNumber} already exists`);
+    if (!data.routeNumber?.trim() || !data.routeName?.trim() || !data.startingPoint?.trim() || !data.vehicleNumber?.trim()) {
+      throw new BadRequestException('Route number, route name, starting point, and vehicle number are required');
     }
 
+    const normalizedRouteNum = data.routeNumber.trim();
+    const existing = await this.prisma.busRoute.findUnique({
+      where: { routeNumber: normalizedRouteNum },
+    });
+    if (existing) {
+      if (!existing.isActive) {
+        // Reactivate archived route with updated details
+        return this.updateBusRoute(existing.id, { ...data, routeNumber: normalizedRouteNum });
+      }
+      throw new BadRequestException(`Route with number ${normalizedRouteNum} already exists`);
+    }
+
+    const validStops = (data.stops || []).filter((s) => s.stopName && s.stopName.trim());
     const route = await this.prisma.busRoute.create({
       data: {
-        routeNumber: data.routeNumber,
-        routeName: data.routeName,
-        startingPoint: data.startingPoint,
-        destination: data.destination || 'VGNT Deshmukhi Campus',
-        driverName: data.driverName || 'Designated Campus Driver',
-        driverPhone: data.driverPhone || '+91 98480 00000',
-        vehicleNumber: data.vehicleNumber,
+        routeNumber: normalizedRouteNum,
+        routeName: data.routeName.trim(),
+        startingPoint: data.startingPoint.trim(),
+        destination: data.destination?.trim() || 'VGNT Deshmukhi Campus',
+        driverName: data.driverName?.trim() || 'Designated Campus Driver',
+        driverPhone: data.driverPhone?.trim() || '+91 98480 00000',
+        vehicleNumber: data.vehicleNumber.trim(),
         totalCapacity: Number(data.totalCapacity) || 50,
         occupiedSeats: 0,
         isActive: true,
         stops: {
-          create: (data.stops || []).map((s, idx) => ({
-            stopName: s.stopName,
+          create: validStops.map((s, idx) => ({
+            stopName: s.stopName.trim(),
             arrivalTime: s.arrivalTime || '07:30 AM',
-            pickupFee: Number(s.pickupFee) || 18000,
+            pickupFee: s.pickupFee !== undefined && s.pickupFee !== null && String(s.pickupFee) !== '' ? Number(s.pickupFee) : 18000,
             stopOrder: s.stopOrder !== undefined ? Number(s.stopOrder) : idx + 1,
           })),
         },
@@ -382,33 +428,84 @@ export class FeesService {
     totalCapacity?: number;
     stops?: Array<{ id?: string; stopName: string; arrivalTime: string; pickupFee: number; stopOrder?: number }>;
   }) {
-    const existing = await this.prisma.busRoute.findUnique({ where: { id } });
+    const existing = await this.prisma.busRoute.findUnique({
+      where: { id },
+      include: { stops: { orderBy: { stopOrder: 'asc' } } },
+    });
     if (!existing) throw new NotFoundException('Bus route not found');
 
-    if (data.stops && data.stops.length > 0) {
-      await this.prisma.busStop.deleteMany({ where: { busRouteId: id } });
-      await this.prisma.busStop.createMany({
-        data: data.stops.map((s, idx) => ({
-          busRouteId: id,
-          stopName: s.stopName,
-          arrivalTime: s.arrivalTime || '07:30 AM',
-          pickupFee: Number(s.pickupFee) || 18000,
-          stopOrder: s.stopOrder !== undefined ? Number(s.stopOrder) : idx + 1,
-        })),
+    if (data.routeNumber && data.routeNumber.trim() !== existing.routeNumber) {
+      const conflict = await this.prisma.busRoute.findUnique({
+        where: { routeNumber: data.routeNumber.trim() },
       });
+      if (conflict && conflict.id !== id) {
+        throw new BadRequestException(`Route number ${data.routeNumber.trim()} is already in use`);
+      }
+    }
+
+    if (data.stops && data.stops.length > 0) {
+      const validStops = data.stops.filter((s) => s.stopName && s.stopName.trim());
+      if (validStops.length > 0) {
+        const existingStops = existing.stops;
+        const keptStopIds: string[] = [];
+
+        for (let idx = 0; idx < validStops.length; idx++) {
+          const s = validStops[idx];
+          const fee = s.pickupFee !== undefined && s.pickupFee !== null && String(s.pickupFee) !== '' ? Number(s.pickupFee) : 18000;
+          const matched = s.id ? existingStops.find((es) => es.id === s.id) : existingStops[idx];
+          if (matched) {
+            await this.prisma.busStop.update({
+              where: { id: matched.id },
+              data: {
+                stopName: s.stopName.trim(),
+                arrivalTime: s.arrivalTime || '07:30 AM',
+                pickupFee: fee,
+                stopOrder: idx + 1,
+              },
+            });
+            keptStopIds.push(matched.id);
+          } else {
+            const createdStop = await this.prisma.busStop.create({
+              data: {
+                busRouteId: id,
+                stopName: s.stopName.trim(),
+                arrivalTime: s.arrivalTime || '07:30 AM',
+                pickupFee: fee,
+                stopOrder: idx + 1,
+              },
+            });
+            keptStopIds.push(createdStop.id);
+          }
+        }
+
+        const removedIds = existingStops.filter((es) => !keptStopIds.includes(es.id)).map((es) => es.id);
+        if (removedIds.length > 0 && keptStopIds.length > 0) {
+          // Re-point any busPasses or students on removed stops to the first kept stop so FK never fails
+          await this.prisma.busPass.updateMany({
+            where: { busStopId: { in: removedIds } },
+            data: { busStopId: keptStopIds[0] },
+          });
+          await (this.prisma as any).student.updateMany({
+            where: { busStopId: { in: removedIds } },
+            data: { busStopId: keptStopIds[0] },
+          });
+          await this.prisma.busStop.deleteMany({ where: { id: { in: removedIds } } });
+        }
+      }
     }
 
     return this.prisma.busRoute.update({
       where: { id },
       data: {
-        routeNumber: data.routeNumber ?? existing.routeNumber,
-        routeName: data.routeName ?? existing.routeName,
-        startingPoint: data.startingPoint ?? existing.startingPoint,
-        destination: data.destination ?? existing.destination,
-        driverName: data.driverName ?? existing.driverName,
-        driverPhone: data.driverPhone ?? existing.driverPhone,
-        vehicleNumber: data.vehicleNumber ?? existing.vehicleNumber,
+        routeNumber: data.routeNumber?.trim() ?? existing.routeNumber,
+        routeName: data.routeName?.trim() ?? existing.routeName,
+        startingPoint: data.startingPoint?.trim() ?? existing.startingPoint,
+        destination: data.destination?.trim() ?? existing.destination,
+        driverName: data.driverName?.trim() ?? existing.driverName,
+        driverPhone: data.driverPhone?.trim() ?? existing.driverPhone,
+        vehicleNumber: data.vehicleNumber?.trim() ?? existing.vehicleNumber,
         totalCapacity: data.totalCapacity !== undefined ? Number(data.totalCapacity) : existing.totalCapacity,
+        isActive: true,
       },
       include: { stops: { orderBy: { stopOrder: 'asc' } } },
     });
@@ -416,8 +513,25 @@ export class FeesService {
 
   // ── Delete Bus Route ──
   async deleteBusRoute(id: string) {
-    const existing = await this.prisma.busRoute.findUnique({ where: { id } });
+    const existing = await this.prisma.busRoute.findUnique({
+      where: { id },
+      include: { _count: { select: { busPasses: true } } },
+    });
     if (!existing) throw new NotFoundException('Bus route not found');
+
+    // Unlink students referencing this route
+    await (this.prisma as any).student.updateMany({
+      where: { busRouteId: id },
+      data: { busRouteId: null, busStopId: null },
+    });
+
+    // If historical BusPasses reference this route, archive safely instead of violating FK
+    if ((existing as any)._count?.busPasses > 0) {
+      return this.prisma.busRoute.update({
+        where: { id },
+        data: { isActive: false },
+      });
+    }
 
     await this.prisma.busStop.deleteMany({ where: { busRouteId: id } });
     return this.prisma.busRoute.delete({ where: { id } });
@@ -719,10 +833,19 @@ export class FeesService {
     });
     if (!student) throw new NotFoundException('Student not found');
 
-    let route = await this.prisma.busRoute.findFirst({
-      where: { isActive: true },
-      include: { stops: { orderBy: { stopOrder: 'asc' } } },
-    });
+    let route = (student as any).busRouteId
+      ? await this.prisma.busRoute.findUnique({
+          where: { id: (student as any).busRouteId },
+          include: { stops: { orderBy: { stopOrder: 'asc' } } },
+        })
+      : null;
+
+    if (!route) {
+      route = await this.prisma.busRoute.findFirst({
+        where: { isActive: true },
+        include: { stops: { orderBy: { stopOrder: 'asc' } } },
+      });
+    }
 
     if (!route) {
       route = await this.prisma.busRoute.create({
@@ -750,7 +873,42 @@ export class FeesService {
       });
     }
 
-    const stop = route.stops[0];
+    const stop =
+      route.stops.find((s) => s.id === (student as any).busStopId) ||
+      route.stops[0];
+    if (!stop) {
+      throw new BadRequestException('Selected bus route has no stops configured');
+    }
+
+    // Ensure paymentId references a valid FeePayment record (never 'MANUAL-CLEARANCE')
+    let resolvedPaymentId = paymentId;
+    const validPayment =
+      resolvedPaymentId && resolvedPaymentId !== 'MANUAL-CLEARANCE'
+        ? await this.prisma.feePayment.findUnique({ where: { id: resolvedPaymentId } })
+        : null;
+    if (!validPayment) {
+      const latestPayment = await this.prisma.feePayment.findFirst({
+        where: { studentId, status: 'SUCCESS' },
+        orderBy: { paidAt: 'desc' },
+      });
+      if (latestPayment) {
+        resolvedPaymentId = latestPayment.id;
+      } else {
+        const clearancePayment = await this.prisma.feePayment.create({
+          data: {
+            studentId,
+            amountPaid: 0,
+            paymentMode: 'MANUAL_CLEARANCE',
+            transactionRef: `CLR-${Date.now()}`,
+            receiptNumber: `VITS-CLR-${Date.now().toString().slice(-6)}`,
+            status: 'SUCCESS',
+            paidAt: new Date(),
+          },
+        });
+        resolvedPaymentId = clearancePayment.id;
+      }
+    }
+
     const yearPart = academicYear.replace(/[^0-9]/g, '').slice(0, 4) || '2026';
     const passNumber = `BP-${yearPart}-${student.rollNo}`;
 
@@ -765,7 +923,7 @@ export class FeesService {
         studentId,
         busRouteId: route.id,
         busStopId: stop.id,
-        paymentId,
+        paymentId: resolvedPaymentId,
         academicYear,
         validFrom,
         validUntil,
@@ -775,7 +933,7 @@ export class FeesService {
         passNumber,
         busRouteId: route.id,
         busStopId: stop.id,
-        paymentId,
+        paymentId: resolvedPaymentId,
         academicYear,
         validFrom,
         validUntil,
