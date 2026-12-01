@@ -52,6 +52,16 @@ export class CreatePlacementDriveDto {
   @IsOptional()
   @IsString()
   location?: string;
+
+  @ApiPropertyOptional({ enum: ['PLACEMENT', 'INTERNSHIP'], default: 'PLACEMENT' })
+  @IsOptional()
+  @IsString()
+  opportunityType?: string;
+
+  @ApiPropertyOptional({ example: '6 Months' })
+  @IsOptional()
+  @IsString()
+  duration?: string;
 }
 
 export class ApplyPlacementDto {

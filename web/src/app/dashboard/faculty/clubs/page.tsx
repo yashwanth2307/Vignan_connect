@@ -14,22 +14,17 @@ import { useAuth } from '@/contexts/auth-context';
 export default function FacultyClubsPage() {
     const { user } = useAuth();
     const [clubs, setClubs] = useState<any[]>([]);
-    const [faculty, setFaculty] = useState<any[]>([]);
     const [loading, setLoading] = useState(true);
     const [open, setOpen] = useState(false);
     const [eventOpen, setEventOpen] = useState(false);
     const [selectedClubId, setSelectedClubId] = useState('');
-    const [formData, setFormData] = useState({ name: '', category: 'Technical', description: '', coordinatorId: '' });
+    const [formData, setFormData] = useState({ name: '', category: 'Technical', description: '' });
     const [eventData, setEventData] = useState({ title: '', description: '', date: '', venue: '' });
 
     const loadData = async () => {
         try {
-            const [cData, fData] = await Promise.all([
-                api.get<any[]>('/clubs'),
-                api.get<any[]>('/users?role=FACULTY')
-            ]);
-            setClubs(cData);
-            setFaculty(fData);
+            const cData = await api.get<any[]>('/clubs');
+            setClubs(cData || []);
         } catch (e: any) { alert(e.message); }
         setLoading(false);
     };
@@ -39,9 +34,12 @@ export default function FacultyClubsPage() {
     const createClub = async (e: React.FormEvent) => {
         e.preventDefault();
         try {
-            await api.post('/clubs', formData);
+            await api.post('/clubs', {
+                ...formData,
+                coordinatorId: user?.id,
+            });
             setOpen(false);
-            setFormData({ name: '', category: 'Technical', description: '', coordinatorId: '' });
+            setFormData({ name: '', category: 'Technical', description: '' });
             loadData();
         } catch (e: any) { alert(e.message); }
     };
@@ -101,12 +99,7 @@ export default function FacultyClubsPage() {
                             </div>
                             <div>
                                 <label className="text-sm font-medium">Coordinator (Faculty)</label>
-                                <select required className="w-full border rounded-md h-10 px-3 bg-transparent" value={formData.coordinatorId} onChange={e => setFormData({ ...formData, coordinatorId: e.target.value })}>
-                                    <option value="">Select Faculty Coordinator</option>
-                                    {faculty.map(f => (
-                                        <option key={f.id} value={f.id}>{f.name} ({f.email})</option>
-                                    ))}
-                                </select>
+                                <Input readOnly value={user?.name || 'Assigned Faculty'} className="bg-muted/40" />
                             </div>
                             <Button type="submit" className="w-full">Create Club</Button>
                         </form>
@@ -142,6 +135,19 @@ export default function FacultyClubsPage() {
                                         <div className="flex items-center gap-1"><Users className="w-3.5 h-3.5" /> {c._count?.members || 0} Members</div>
                                         <div className="flex items-center gap-1"><CalendarIcon className="w-3.5 h-3.5" /> {c._count?.events || 0} Events</div>
                                     </div>
+                                    {Array.isArray(c.events) && c.events.length > 0 && (
+                                        <div className="space-y-1 pt-1 border-t border-[hsl(var(--border)/0.4)]">
+                                            <p className="text-[11px] font-semibold text-indigo-600 dark:text-indigo-400">Scheduled Events:</p>
+                                            {c.events.slice(0, 3).map((ev: any) => (
+                                                <div key={ev.id} className="text-xs flex items-center justify-between bg-[hsl(var(--accent))] px-2 py-1 rounded">
+                                                    <span className="truncate font-medium">{ev.title}</span>
+                                                    <span className="text-[10px] text-[hsl(var(--muted-foreground))] shrink-0 ml-2">
+                                                        {new Date(ev.eventDate || ev.date).toLocaleDateString()}
+                                                    </span>
+                                                </div>
+                                            ))}
+                                        </div>
+                                    )}
                                     
                                     <Dialog open={eventOpen && selectedClubId === c.id} onOpenChange={(isOpen: boolean) => {
                                         setEventOpen(isOpen);

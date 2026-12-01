@@ -348,6 +348,8 @@ export class PrismaService
       `ALTER TABLE "submissions" ADD COLUMN IF NOT EXISTS "integrityStatus" TEXT DEFAULT 'PENDING';`,
       `ALTER TABLE "submissions" ADD COLUMN IF NOT EXISTS "integritySummary" TEXT;`,
       `ALTER TABLE "submissions" ADD COLUMN IF NOT EXISTS "needsReview" BOOLEAN NOT NULL DEFAULT false;`,
+      `ALTER TABLE "placement_drives" ADD COLUMN IF NOT EXISTS "opportunityType" TEXT NOT NULL DEFAULT 'PLACEMENT';`,
+      `ALTER TABLE "placement_drives" ADD COLUMN IF NOT EXISTS "duration" TEXT;`,
     ];
 
     for (const sql of ddlStatements) {

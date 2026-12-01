@@ -163,7 +163,7 @@ export default function StudentBusPassPage() {
                     </div>
                 </motion.div>
             ) : (
-                /* No Bus Pass / Clearance Required */
+                /* No Bus Pass / Eligibility Gate */
                 <Card className="border-dashed border-2">
                     <CardContent className="py-12 text-center space-y-4">
                         <div className="w-16 h-16 rounded-full bg-amber-100 dark:bg-amber-950/40 text-amber-600 flex items-center justify-center mx-auto">
@@ -171,20 +171,26 @@ export default function StudentBusPassPage() {
                         </div>
                         <div className="max-w-md mx-auto space-y-2">
                             <h3 className="text-lg font-bold text-gray-900 dark:text-gray-100">
-                                No Active Bus Pass Allocated
+                                {passData?.reason === 'FEE_PENDING'
+                                    ? 'Digital Bus Pass Locked — Clear Pending Bus Fee'
+                                    : 'Not Eligible — College Bus Transport Not Enrolled'}
                             </h3>
                             <p className="text-sm text-[hsl(var(--muted-foreground))]">
-                                Digital campus bus passes are automatically allocated upon verified clearance of institutional bus transportation fees.
+                                {passData?.reason === 'FEE_PENDING'
+                                    ? `Pending Bus Fee: ₹${Number(passData?.pendingBusAmount || student?.busFee || 0).toLocaleString('en-IN')}. Once your bus fee is cleared with the Fee Administration desk, your Digital Bus Pass unlocks automatically.`
+                                    : 'Digital Campus Bus Passes are issued exclusively to students opted into College Bus transport who have cleared their annual bus fee.'}
                             </p>
                         </div>
-                        <div className="pt-2">
-                            <Link href="/dashboard/fees">
-                                <Button className="gap-2 bg-blue-600 hover:bg-blue-700">
-                                    View Fees & Clear Transit Dues
-                                    <ArrowRight className="w-4 h-4" />
-                                </Button>
-                            </Link>
-                        </div>
+                        {passData?.reason === 'FEE_PENDING' && (
+                            <div className="pt-2">
+                                <Link href="/dashboard/fees">
+                                    <Button className="gap-2 bg-blue-600 hover:bg-blue-700">
+                                        View Fees &amp; Clear Bus Dues
+                                        <ArrowRight className="w-4 h-4" />
+                                    </Button>
+                                </Link>
+                            </div>
+                        )}
                     </CardContent>
                 </Card>
             )}

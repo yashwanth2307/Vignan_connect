@@ -3,15 +3,45 @@
 import React, { useEffect, useState } from 'react';
 import { Card, CardContent } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
-import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
-import { Loader2, Printer, Ticket, Calendar, FileText, CheckCircle2, ShieldCheck, QrCode } from 'lucide-react';
+import { Loader2, Download, Ticket, Calendar, FileText, CheckCircle2 } from 'lucide-react';
 import { motion } from 'framer-motion';
+import { jsPDF } from 'jspdf';
 import api from '@/lib/api';
+
+async function loadImageAsDataUrl(src?: string | null): Promise<{ dataUrl: string; format: 'PNG' | 'JPEG' } | null> {
+    if (!src) return null;
+    try {
+        const backendOrigin = (process.env.NEXT_PUBLIC_API_URL || 'http://localhost:4000/api').replace(/\/api$/, '');
+        const resolved = src.startsWith('/uploads') ? `${backendOrigin}${src}` : src;
+        if (resolved.startsWith('data:image/')) {
+            return {
+                dataUrl: resolved,
+                format: resolved.includes('image/png') ? 'PNG' : 'JPEG',
+            };
+        }
+        const img = new Image();
+        img.crossOrigin = 'anonymous';
+        await new Promise<void>((resolve, reject) => {
+            img.onload = () => resolve();
+            img.onerror = () => reject(new Error('Image load failed'));
+            img.src = resolved;
+        });
+        const canvas = document.createElement('canvas');
+        canvas.width = img.naturalWidth || 200;
+        canvas.height = img.naturalHeight || 240;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) return null;
+        ctx.drawImage(img, 0, 0);
+        return { dataUrl: canvas.toDataURL('image/jpeg', 0.92), format: 'JPEG' };
+    } catch {
+        return null;
+    }
+}
 
 export default function StudentHallTicketsPage() {
     const [tickets, setTickets] = useState<any[]>([]);
     const [loading, setLoading] = useState(true);
-    const [viewTicket, setViewTicket] = useState<any>(null);
+    const [downloadingId, setDownloadingId] = useState<string | null>(null);
 
     useEffect(() => {
         (async () => {
@@ -25,8 +55,233 @@ export default function StudentHallTicketsPage() {
         })();
     }, []);
 
-    const handlePrint = () => {
-        window.print();
+    const downloadHallTicketPdf = async (t: any) => {
+        setDownloadingId(t.id);
+        try {
+            const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
+            const pageW = doc.internal.pageSize.getWidth();
+            const margin = 14;
+
+            // Outer border
+            doc.setDrawColor(30, 58, 138);
+            doc.setLineWidth(0.8);
+            doc.rect(8, 8, pageW - 16, 281);
+            doc.setLineWidth(0.3);
+            doc.rect(10, 10, pageW - 20, 277);
+
+            // College Header
+            doc.setFont('helvetica', 'bold');
+            doc.setFontSize(14);
+            doc.setTextColor(17, 24, 39);
+            doc.text(
+                (t.examConfig?.institutionName || 'VIGNAN INSTITUTE OF TECHNOLOGY AND SCIENCE').toUpperCase(),
+                pageW / 2,
+                19,
+                { align: 'center' },
+            );
+
+            doc.setFont('helvetica', 'normal');
+            doc.setFontSize(8.5);
+            doc.setTextColor(75, 85, 99);
+            doc.text(
+                t.examConfig?.autonomousNotice || '(An Autonomous Institution • Accredited by NAAC with A+ Grade • Affiliated to JNTUH)',
+                pageW / 2,
+                24,
+                { align: 'center' },
+            );
+            doc.text('Deshmukhi (V), Pochampally (M), Yadadri Bhuvanagiri Dist., Telangana - 508284', pageW / 2, 28.5, { align: 'center' });
+
+            // Title Ribbon
+            doc.setFillColor(30, 58, 138);
+            doc.rect(margin, 32, pageW - margin * 2, 8, 'F');
+            doc.setTextColor(255, 255, 255);
+            doc.setFont('helvetica', 'bold');
+            doc.setFontSize(10);
+            const yearNum = t.student?.currentYear || Math.ceil((t.semester?.number || 1) / 2);
+            doc.text(
+                `EXAMINATION HALL TICKET — B.TECH YEAR ${yearNum} / SEMESTER ${t.semester?.number || 1} (${t.examConfig?.academicYear || '2026-2027'})`,
+                pageW / 2,
+                37.5,
+                { align: 'center' },
+            );
+
+            // Profile Photo Box (top-right inside details area)
+            const photoX = pageW - margin - 28;
+            const photoY = 44;
+            const photoW = 28;
+            const photoH = 34;
+            doc.setDrawColor(100, 116, 139);
+            doc.rect(photoX, photoY, photoW, photoH);
+            const photoImg = await loadImageAsDataUrl(t.student?.photoUrl);
+            if (photoImg) {
+                doc.addImage(photoImg.dataUrl, photoImg.format, photoX + 0.5, photoY + 0.5, photoW - 1, photoH - 1);
+            } else {
+                doc.setFontSize(7.5);
+                doc.setTextColor(100, 116, 139);
+                doc.text('STUDENT\nPHOTO', photoX + photoW / 2, photoY + photoH / 2 - 2, { align: 'center' });
+            }
+
+            // Student Info Block (left of photo)
+            const infoRows: Array<[string, string]> = [
+                ['Hall Ticket No:', t.ticketNumber || `HT-${t.student?.rollNo || ''}`],
+                ['Roll Number:', t.student?.rollNo || '—'],
+                ['Student Name:', (t.student?.user?.name || 'STUDENT').toUpperCase()],
+                ['Father Name:', (t.student?.fatherName || 'NOT REGISTERED').toUpperCase()],
+                ['Branch / Dept:', `${t.student?.department?.code || 'CSE'} — ${t.student?.department?.name || 'Engineering'}`],
+                ['Year / Semester:', `Year ${yearNum} • Semester ${t.semester?.number || 1} (Sec ${t.student?.section?.name || 'A'})`],
+                ['Regulation:', `${t.student?.regulation?.code || t.semester?.regulation?.code || 'R22'} (Autonomous)`],
+                ['Exam Centre:', t.examCenter || t.examConfig?.examCenter || 'VITS Autonomous Examination Center'],
+            ];
+
+            let y = 46;
+            const labelX = margin;
+            const valueX = margin + 33;
+            for (const [label, val] of infoRows) {
+                doc.setFont('helvetica', 'bold');
+                doc.setFontSize(8.8);
+                doc.setTextColor(55, 65, 81);
+                doc.text(label, labelX, y);
+                doc.setFont('helvetica', label === 'Hall Ticket No:' || label === 'Student Name:' ? 'bold' : 'normal');
+                doc.setTextColor(17, 24, 39);
+                const maxLineW = (label === 'Exam Centre:' ? pageW - margin - valueX : photoX - valueX - 4);
+                const lines = doc.splitTextToSize(String(val), maxLineW);
+                doc.text(lines[0] || '', valueX, y);
+                y += 5.2;
+            }
+
+            y = Math.max(y + 4, photoY + photoH + 6);
+
+            // Registered Subjects & Examination Timetable Header
+            doc.setFont('helvetica', 'bold');
+            doc.setFontSize(9.5);
+            doc.setTextColor(17, 24, 39);
+            doc.text('REGISTERED SEMESTER SUBJECTS & EXAMINATION TIMETABLE', margin, y);
+            doc.setFont('helvetica', 'normal');
+            doc.setFontSize(7.5);
+            doc.setTextColor(107, 114, 128);
+            doc.text('FN: 09:30 AM - 12:30 PM | AN: 02:00 PM - 05:00 PM', pageW - margin, y, { align: 'right' });
+
+            y += 3;
+
+            // Table Header
+            const cols = [
+                { title: 'S.No', w: 11 },
+                { title: 'Code', w: 24 },
+                { title: 'Subject Name', w: 73 },
+                { title: 'Exam Date', w: 28 },
+                { title: 'Slot & Time', w: 28 },
+                { title: 'Invigilator', w: 18 },
+            ];
+            doc.setFillColor(241, 245, 249);
+            doc.setDrawColor(51, 65, 85);
+            doc.rect(margin, y, pageW - margin * 2, 7.5, 'FD');
+
+            let cx = margin;
+            doc.setFont('helvetica', 'bold');
+            doc.setFontSize(8);
+            doc.setTextColor(17, 24, 39);
+            for (const col of cols) {
+                doc.text(col.title, cx + 2, y + 5);
+                cx += col.w;
+                if (cx < pageW - margin) doc.line(cx, y, cx, y + 7.5);
+            }
+            y += 7.5;
+
+            const subjects = t.subjects || [];
+            if (subjects.length === 0) {
+                doc.rect(margin, y, pageW - margin * 2, 10);
+                doc.setFont('helvetica', 'italic');
+                doc.text('No subjects mapped for this semester yet.', margin + 4, y + 6.5);
+                y += 10;
+            } else {
+                for (let idx = 0; idx < subjects.length; idx++) {
+                    const sub = subjects[idx];
+                    const rowH = 8.5;
+                    if (y + rowH > 245) {
+                        doc.addPage();
+                        y = 20;
+                    }
+                    doc.setDrawColor(148, 163, 184);
+                    doc.rect(margin, y, pageW - margin * 2, rowH);
+
+                    const dateLabel = sub.date
+                        ? new Date(sub.date).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' })
+                        : 'As Notified';
+                    const slotLabel = sub.slot === 'AN' ? 'AN (02:00 PM)' : 'FN (09:30 AM)';
+                    const cells = [
+                        String(idx + 1),
+                        String(sub.subjectCode || '—'),
+                        String(sub.subjectName || '—').slice(0, 42),
+                        dateLabel,
+                        slotLabel,
+                        '',
+                    ];
+
+                    let cellX = margin;
+                    doc.setFont('helvetica', 'normal');
+                    doc.setFontSize(7.8);
+                    doc.setTextColor(17, 24, 39);
+                    for (let c = 0; c < cols.length; c++) {
+                        if (c === 1) doc.setFont('helvetica', 'bold');
+                        else doc.setFont('helvetica', 'normal');
+                        doc.text(cells[c], cellX + 1.8, y + 5.5);
+                        cellX += cols[c].w;
+                        if (cellX < pageW - margin) doc.line(cellX, y, cellX, y + rowH);
+                    }
+                    y += rowH;
+                }
+            }
+
+            // Signatures Area
+            const signY = Math.max(y + 18, 232);
+            doc.setDrawColor(51, 65, 85);
+            doc.line(margin, signY, margin + 46, signY);
+            doc.line(pageW / 2 - 22, signY, pageW / 2 + 22, signY);
+            doc.line(pageW - margin - 52, signY, pageW - margin, signY);
+
+            doc.setFont('helvetica', 'bold');
+            doc.setFontSize(8.2);
+            doc.setTextColor(31, 41, 55);
+            doc.text('Signature of Candidate', margin + 23, signY + 4.5, { align: 'center' });
+            doc.text('Institutional Seal', pageW / 2, signY + 4.5, { align: 'center' });
+            doc.text('Controller of Examinations', pageW - margin - 26, signY + 4.5, { align: 'center' });
+
+            doc.setFont('helvetica', 'normal');
+            doc.setFontSize(7.5);
+            doc.setTextColor(30, 58, 138);
+            doc.text(
+                t.examConfig?.controllerName || 'Controller of Examinations (Verified Digital Issue)',
+                pageW - margin - 26,
+                signY - 3,
+                { align: 'center' },
+            );
+
+            // Instructions Footer
+            const instY = signY + 12;
+            doc.setFont('helvetica', 'bold');
+            doc.setFontSize(8);
+            doc.setTextColor(17, 24, 39);
+            doc.text('INSTRUCTIONS TO CANDIDATE:', margin, instY);
+            doc.setFont('helvetica', 'normal');
+            doc.setFontSize(7.2);
+            doc.setTextColor(75, 85, 99);
+            doc.text(
+                [
+                    '1. Produce this Hall Ticket along with valid College Photo Identity Card at the examination hall.',
+                    '2. Report 15 minutes before exam start. Electronic gadgets, smartwatches, and phones are prohibited.',
+                    '3. Issued electronically by Vignan Institute of Technology and Science Examination Cell.',
+                ],
+                margin,
+                instY + 4.2,
+            );
+
+            const roll = t.student?.rollNo || 'Student';
+            const semNo = t.semester?.number || 1;
+            doc.save(`HallTicket_${roll}_Sem${semNo}.pdf`);
+        } catch (err: any) {
+            alert(err?.message || 'Failed to generate Hall Ticket PDF');
+        }
+        setDownloadingId(null);
     };
 
     if (loading) {
@@ -39,15 +294,13 @@ export default function StudentHallTicketsPage() {
 
     return (
         <div className="space-y-6 max-w-6xl mx-auto">
-            <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
-                <div>
-                    <h2 className="text-2xl font-bold tracking-tight text-gray-900 dark:text-gray-100">
-                        Official Examination Hall Tickets
-                    </h2>
-                    <p className="text-sm text-[hsl(var(--muted-foreground))]">
-                        Verified Autonomous Examination Cell hall tickets with registered subjects, schedules, and digital Controller validation.
-                    </p>
-                </div>
+            <div>
+                <h2 className="text-2xl font-bold tracking-tight text-gray-900 dark:text-gray-100">
+                    Examination Hall Tickets (PDF Download)
+                </h2>
+                <p className="text-sm text-[hsl(var(--muted-foreground))]">
+                    Download your official Examination Hall Ticket in PDF format including your name, profile photo, semester subjects, and exam timetable.
+                </p>
             </div>
 
             {tickets.length === 0 ? (
@@ -77,16 +330,16 @@ export default function StudentHallTicketsPage() {
                                             <FileText className="w-5 h-5" />
                                         </div>
                                         <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-emerald-50 text-emerald-700 dark:bg-emerald-950/50 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800">
-                                            <CheckCircle2 className="w-3 h-3" /> Published
+                                            <CheckCircle2 className="w-3 h-3" /> PDF Ready
                                         </span>
                                     </div>
 
                                     <div>
                                         <h3 className="font-bold text-lg text-gray-900 dark:text-gray-100">
-                                            Semester {t.semester?.number} Examinations
+                                            Year {t.student?.currentYear || Math.ceil((t.semester?.number || 1) / 2)} • Semester {t.semester?.number}
                                         </h3>
                                         <p className="text-xs text-[hsl(var(--muted-foreground))]">
-                                            Regulation: <span className="font-semibold text-gray-800 dark:text-gray-200">{t.student?.regulation?.code || t.semester?.regulation?.code || 'R22'}</span> | Department: <span className="font-semibold text-gray-800 dark:text-gray-200">{t.student?.department?.code}</span>
+                                            {t.student?.user?.name} • {t.student?.department?.code} ({t.student?.regulation?.code || t.semester?.regulation?.code || 'R22'})
                                         </p>
                                     </div>
 
@@ -96,7 +349,7 @@ export default function StudentHallTicketsPage() {
                                             <span className="font-mono font-bold text-gray-900 dark:text-gray-100">{t.ticketNumber || `HT-${t.student?.rollNo}`}</span>
                                         </div>
                                         <div className="flex justify-between">
-                                            <span>Registered Subjects:</span>
+                                            <span>Subjects &amp; Timetable:</span>
                                             <span className="font-semibold text-blue-600 dark:text-blue-400">{t.subjects?.length || 0} Papers</span>
                                         </div>
                                         <div className="flex justify-between items-center text-[11px] text-[hsl(var(--muted-foreground))]">
@@ -107,9 +360,15 @@ export default function StudentHallTicketsPage() {
 
                                     <Button
                                         className="w-full bg-blue-600 hover:bg-blue-700 text-white font-medium text-xs h-9 shadow-sm"
-                                        onClick={() => setViewTicket(t)}
+                                        onClick={() => downloadHallTicketPdf(t)}
+                                        disabled={downloadingId === t.id}
                                     >
-                                        <Printer className="w-3.5 h-3.5 mr-1.5" /> View & Print Hall Ticket
+                                        {downloadingId === t.id ? (
+                                            <Loader2 className="w-3.5 h-3.5 mr-1.5 animate-spin" />
+                                        ) : (
+                                            <Download className="w-3.5 h-3.5 mr-1.5" />
+                                        )}
+                                        Download Hall Ticket (.PDF)
                                     </Button>
                                 </CardContent>
                             </Card>
@@ -117,230 +376,6 @@ export default function StudentHallTicketsPage() {
                     ))}
                 </div>
             )}
-
-            {/* Complete Autonomous Print-Ready Hall Ticket Dialog */}
-            <Dialog open={!!viewTicket} onOpenChange={(open: boolean) => !open && setViewTicket(null)}>
-                <DialogContent className="max-w-4xl max-h-[90vh] overflow-y-auto bg-white text-gray-900 p-0 border border-gray-300 shadow-2xl">
-                    <DialogHeader className="p-4 border-b bg-gray-50 flex flex-row items-center justify-between no-print sticky top-0 z-10">
-                        <DialogTitle className="text-gray-900 text-base font-semibold flex items-center gap-2">
-                            <ShieldCheck className="w-5 h-5 text-blue-600" /> Official Autonomous Hall Ticket
-                        </DialogTitle>
-                        <div className="flex items-center gap-2">
-                            <Button
-                                variant="outline"
-                                size="sm"
-                                onClick={handlePrint}
-                                className="no-print bg-blue-600 text-white hover:bg-blue-700 border-none px-4 h-8 text-xs font-medium"
-                            >
-                                <Printer className="w-3.5 h-3.5 mr-1.5" /> Print / Save as PDF
-                            </Button>
-                        </div>
-                    </DialogHeader>
-
-                    {/* Printable Section */}
-                    <div className="p-8 print-section bg-white text-gray-900 font-sans" id="printable-hall-ticket">
-                        {/* Header Area */}
-                        <div className="border-b-2 border-gray-900 pb-4 mb-5">
-                            <div className="flex items-center justify-between gap-4">
-                                <div className="w-20 h-20 flex-shrink-0 flex items-center justify-center">
-                                    <div className="w-16 h-16 rounded-full border-2 border-blue-900 flex flex-col items-center justify-center font-serif text-blue-900 font-bold text-center leading-none p-1">
-                                        <span className="text-[10px] tracking-widest">VGNT</span>
-                                        <span className="text-[7px] mt-0.5">ESTD 1999</span>
-                                    </div>
-                                </div>
-                                <div className="text-center flex-1">
-                                    <h1 className="text-xl font-extrabold uppercase tracking-tight text-gray-900 font-serif">
-                                        {viewTicket?.examConfig?.institutionName || 'Vignan Institute of Technology and Science'}
-                                    </h1>
-                                    <p className="text-xs font-semibold text-gray-700 mt-0.5">
-                                        {viewTicket?.examConfig?.autonomousNotice || '(An Autonomous Institution - Accredited by NAAC with A+ Grade, Approved by AICTE, Affiliated to JNTUH)'}
-                                    </p>
-                                    <p className="text-[11px] text-gray-600 mt-0.5">
-                                        Deshmukhi (V), Pochampally (M), Yadadri Bhuvanagiri Dist., Telangana - 508284
-                                    </p>
-                                    <div className="inline-block bg-blue-900 text-white px-5 py-0.5 rounded mt-2 font-bold tracking-widest text-xs uppercase shadow-sm">
-                                        EXAMINATION HALL TICKET — {viewTicket?.examConfig?.academicYear || '2024-2025'}
-                                    </div>
-                                </div>
-                                <div className="w-24 h-28 border-2 border-gray-400 flex flex-col items-center justify-center bg-gray-50 rounded overflow-hidden flex-shrink-0">
-                                    {viewTicket?.student?.photoUrl ? (
-                                        <img src={viewTicket.student.photoUrl} alt="Student" className="w-full h-full object-cover" />
-                                    ) : (
-                                        <div className="text-center p-1 text-[9px] text-gray-500 font-medium">
-                                            PASSPORT<br />PHOTO<br />HERE
-                                        </div>
-                                    )}
-                                </div>
-                            </div>
-                        </div>
-
-                        {/* Student Details Grid */}
-                        <div className="grid grid-cols-2 gap-x-6 gap-y-2.5 mb-6 text-xs border border-gray-300 p-3.5 bg-gray-50/50 rounded">
-                            <div className="flex">
-                                <span className="font-bold w-36 text-gray-700">Hall Ticket Number:</span>
-                                <span className="uppercase font-mono font-bold text-blue-900 text-sm">
-                                    {viewTicket?.ticketNumber || `HT-${viewTicket?.student?.rollNo}`}
-                                </span>
-                            </div>
-                            <div className="flex">
-                                <span className="font-bold w-36 text-gray-700">Course / Branch:</span>
-                                <span className="uppercase font-semibold text-gray-900">
-                                    B.Tech / {viewTicket?.student?.department?.code || 'CSE'} ({viewTicket?.student?.department?.name || 'Computer Science & Engineering'})
-                                </span>
-                            </div>
-                            <div className="flex">
-                                <span className="font-bold w-36 text-gray-700">Student Name:</span>
-                                <span className="uppercase font-bold text-gray-900">
-                                    {viewTicket?.student?.user?.name || 'STUDENT NAME'}
-                                </span>
-                            </div>
-                            <div className="flex">
-                                <span className="font-bold w-36 text-gray-700">Academic Regulation:</span>
-                                <span className="uppercase font-semibold text-gray-900">
-                                    {viewTicket?.student?.regulation?.code || viewTicket?.semester?.regulation?.code || 'R22'} (Autonomous)
-                                </span>
-                            </div>
-                            <div className="flex">
-                                <span className="font-bold w-36 text-gray-700">Father's Name:</span>
-                                <span className="uppercase text-gray-900">
-                                    {viewTicket?.student?.fatherName || 'NOT REGISTERED'}
-                                </span>
-                            </div>
-                            <div className="flex">
-                                <span className="font-bold w-36 text-gray-700">Semester / Year:</span>
-                                <span className="uppercase font-semibold text-gray-900">
-                                    Semester {viewTicket?.semester?.number} / Year {Math.ceil((viewTicket?.semester?.number || 1) / 2)}
-                                </span>
-                            </div>
-                            <div className="col-span-2 flex border-t border-gray-200 pt-2 mt-1">
-                                <span className="font-bold w-36 text-gray-700">Examination Centre:</span>
-                                <span className="text-gray-900 font-medium">
-                                    {viewTicket?.examCenter || viewTicket?.examConfig?.examCenter || 'Vignan Institute of Technology and Science (Autonomous), Deshmukhi, Hyderabad'}
-                                </span>
-                            </div>
-                        </div>
-
-                        {/* Subjects Appearing Table */}
-                        <div className="mb-6">
-                            <h3 className="font-bold text-xs uppercase tracking-wider mb-2 text-gray-900 flex items-center justify-between">
-                                <span>Course / Subjects Appearing</span>
-                                <span className="text-[10px] text-gray-500 font-normal">Session Timings: FN = 09:30 AM - 12:30 PM | AN = 02:00 PM - 05:00 PM</span>
-                            </h3>
-                            <table className="w-full border-collapse border border-gray-800 text-xs">
-                                <thead>
-                                    <tr className="bg-gray-100 border-b border-gray-800 font-bold text-gray-900">
-                                        <th className="border border-gray-800 px-2.5 py-1.5 text-center w-10">S.No</th>
-                                        <th className="border border-gray-800 px-3 py-1.5 text-left w-28">Subject Code</th>
-                                        <th className="border border-gray-800 px-3 py-1.5 text-left">Subject Title</th>
-                                        <th className="border border-gray-800 px-3 py-1.5 text-center w-36">Exam Date & Session</th>
-                                        <th className="border border-gray-800 px-3 py-1.5 text-center w-32">Invigilator Sign</th>
-                                    </tr>
-                                </thead>
-                                <tbody>
-                                    {(viewTicket?.subjects || []).map((sub: any, idx: number) => (
-                                        <tr key={idx} className="border-b border-gray-400">
-                                            <td className="border border-gray-800 px-2 py-2 text-center font-medium">{idx + 1}</td>
-                                            <td className="border border-gray-800 px-3 py-2 font-mono font-bold text-gray-900">{sub.subjectCode}</td>
-                                            <td className="border border-gray-800 px-3 py-2 font-medium">{sub.subjectName}</td>
-                                            <td className="border border-gray-800 px-2 py-2 text-center">
-                                                <div className="font-semibold text-gray-900">
-                                                    {sub.date ? new Date(sub.date).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' }) : 'As Scheduled'}
-                                                </div>
-                                                <div className="text-[10px] text-gray-600">{sub.slot || 'FN'} ({sub.timeString || '09:30 AM - 12:30 PM'})</div>
-                                            </td>
-                                            <td className="border border-gray-800 px-2 py-2 text-center bg-gray-50/50"></td>
-                                        </tr>
-                                    ))}
-                                </tbody>
-                            </table>
-                        </div>
-
-                        {/* Signatures & Institutional Seal */}
-                        <div className="flex justify-between items-end mt-10 pt-4 px-2">
-                            <div className="text-center w-40">
-                                <div className="h-14 flex items-end justify-center mb-1">
-                                    <div className="w-28 border-b border-dashed border-gray-400 text-[10px] text-gray-400 italic">Candidate Sign</div>
-                                </div>
-                                <div className="border-t-2 border-gray-800 pt-1 font-bold text-[11px] text-gray-800">
-                                    Signature of Candidate
-                                </div>
-                            </div>
-
-                            <div className="text-center w-44">
-                                <div className="h-14 flex items-center justify-center mb-1">
-                                    {viewTicket?.examConfig?.institutionSealUrl ? (
-                                        <img src={viewTicket.examConfig.institutionSealUrl} alt="Seal" className="h-12 object-contain" />
-                                    ) : (
-                                        <div className="w-14 h-14 rounded-full border border-blue-900 flex flex-col items-center justify-center text-[7px] text-blue-900 font-bold text-center leading-tight">
-                                            <span>AUTONOMOUS</span>
-                                            <span>EXAM CELL</span>
-                                            <span>VGNT</span>
-                                        </div>
-                                    )}
-                                </div>
-                                <div className="border-t-2 border-gray-800 pt-1 font-bold text-[11px] text-gray-800">
-                                    Institutional Seal
-                                </div>
-                            </div>
-
-                            <div className="text-center w-48">
-                                <div className="h-14 flex flex-col items-center justify-center mb-1">
-                                    {viewTicket?.examConfig?.controllerSignatureUrl ? (
-                                        <img src={viewTicket.examConfig.controllerSignatureUrl} alt="Controller Signature" className="h-12 object-contain" />
-                                    ) : viewTicket?.examConfig?.controllerName ? (
-                                        <div className="font-serif text-blue-950 font-bold text-xs tracking-wide text-center">
-                                            <div>{viewTicket.examConfig.controllerName}</div>
-                                            <div className="text-[9px] font-normal text-gray-500">Digitally Authorised (No Physical Image)</div>
-                                        </div>
-                                    ) : (
-                                        <div className="text-[10px] text-amber-700 font-semibold text-center">
-                                            Authorisation Pending Signature Configuration
-                                        </div>
-                                    )}
-                                </div>
-                                <div className="border-t-2 border-gray-800 pt-1 font-bold text-[11px] text-gray-800">
-                                    Controller of Examinations
-                                </div>
-                            </div>
-                        </div>
-
-                        {/* QR Verification Barcode & Instructions */}
-                        <div className="mt-8 pt-3 border-t border-gray-300 flex items-start gap-4">
-                            <div className="p-2 border border-gray-300 rounded bg-gray-50 flex flex-col items-center flex-shrink-0">
-                                <QrCode className="w-12 h-12 text-gray-800" />
-                                <span className="text-[8px] font-mono text-gray-600 mt-1 uppercase">VERIFIED SECURE</span>
-                            </div>
-                            <div className="text-[9.5px] text-gray-600 space-y-1 leading-relaxed flex-1">
-                                <p className="font-bold text-gray-900 uppercase tracking-wide">Instructions to Candidate:</p>
-                                <ol className="list-decimal pl-4 space-y-0.5">
-                                    <li>Candidate must produce this original Hall Ticket along with valid Institute Photo ID Card to gain admission into the examination hall.</li>
-                                    <li>Candidates must occupy allotted seats at least 15 minutes prior to the commencement of the exam. No candidate will be admitted 15 minutes after start.</li>
-                                    <li>Electronic devices, smartphones, smartwatches, and programmable calculators are strictly prohibited in the exam hall.</li>
-                                    <li>Any malpractice, possession of unauthorized material, or impersonation will lead to cancellation of all examinations and disciplinary referral.</li>
-                                </ol>
-                            </div>
-                        </div>
-                    </div>
-                </DialogContent>
-            </Dialog>
-
-            <style dangerouslySetInnerHTML={{__html: `
-                @media print {
-                    .no-print { display: none !important; }
-                    body { visibility: hidden; background: white !important; }
-                    .print-section { 
-                        visibility: visible; 
-                        position: absolute; 
-                        left: 0; 
-                        top: 0; 
-                        width: 100% !important;
-                        padding: 10mm 15mm !important;
-                        margin: 0 !important;
-                        color: black !important;
-                        background: white !important;
-                    }
-                }
-            `}} />
         </div>
     );
 }

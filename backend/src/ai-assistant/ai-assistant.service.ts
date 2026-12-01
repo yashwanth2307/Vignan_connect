@@ -352,6 +352,10 @@ export class AiAssistantService {
       feeDues,
       activeDrives,
       activeSkillCourses,
+      sectionOfferings,
+      groupAssignments,
+      sectionAssignments,
+      busPass,
     ] = await Promise.all([
       this.safeQuery(() => this.prisma.studentSkillProfile.findUnique({ where: { studentId } }), null),
       this.safeQuery(() => this.prisma.studentProject.findMany({ where: { studentId }, orderBy: { createdAt: 'desc' } }), []),
@@ -368,7 +372,14 @@ export class AiAssistantService {
         [],
       ),
       this.safeQuery(() => this.prisma.skillEnrollment.findMany({ where: { studentId }, include: { course: true } }), []),
-      this.safeQuery(() => this.prisma.clubMember.findMany({ where: { studentId }, include: { club: true } }), []),
+      this.safeQuery<any[]>(
+        () =>
+          this.prisma.clubMember.findMany({
+            where: { studentId },
+            include: { club: { include: { events: { orderBy: { eventDate: 'asc' } } } } },
+          }),
+        [],
+      ),
       this.safeQuery(() => this.prisma.attendanceRecord.findMany({ where: { studentId } }), []),
       this.safeQuery(
         () =>
@@ -381,7 +392,93 @@ export class AiAssistantService {
       this.safeQuery(() => this.prisma.feeDues.findMany({ where: { studentId } }), []),
       this.safeQuery(() => this.prisma.placementDrive.findMany({ where: { isActive: true }, orderBy: { packageLPA: 'desc' }, take: 6 }), []),
       this.safeQuery(() => this.prisma.skillCourse.findMany({ where: { isActive: true }, take: 8 }), []),
+      this.safeQuery(
+        () =>
+          this.prisma.courseOffering.findMany({
+            where: { sectionId: baseStudent.sectionId },
+            include: {
+              subject: true,
+              faculty: { include: { user: { select: { name: true } } } },
+              materials: { orderBy: { createdAt: 'desc' }, take: 20 },
+              quizzes: { orderBy: { endsAt: 'asc' }, take: 15 },
+            },
+          }),
+        [],
+      ),
+      this.safeQuery(
+        () =>
+          this.prisma.groupAssignment.findMany({
+            where: { group: { members: { some: { studentId } } } },
+            include: { group: { select: { name: true } } },
+            orderBy: { dueAt: 'asc' },
+            take: 20,
+          }),
+        [],
+      ),
+      this.safeQuery(
+        () =>
+          this.prisma.assignment.findMany({
+            where: { courseOffering: { sectionId: baseStudent.sectionId } },
+            include: { courseOffering: { include: { subject: true } } },
+            orderBy: { dueAt: 'asc' },
+            take: 15,
+          }),
+        [],
+      ),
+      this.safeQuery<any>(
+        () =>
+          (this.prisma as any).busPass.findUnique({
+            where: { studentId },
+            include: { busRoute: true, busStop: true },
+          }),
+        null,
+      ),
     ]);
+
+    const sectionMaterials = sectionOfferings.flatMap((co) =>
+      (co.materials || []).map((m) => ({
+        title: m.title,
+        fileUrl: m.fileUrl,
+        subjectCode: co.subject?.code,
+        subjectTitle: co.subject?.title,
+        facultyName: co.faculty?.user?.name || 'Allocated Faculty',
+        createdAt: m.createdAt,
+      })),
+    );
+
+    const upcomingDeadlines = [
+      ...groupAssignments.map((ga) => ({
+        type: 'Group Chat Assignment (PDF)',
+        title: ga.title,
+        courseOrGroup: ga.group?.name || 'Class Group',
+        dueAt: ga.dueAt,
+      })),
+      ...sectionAssignments.map((sa) => ({
+        type: 'Course Assignment (PDF)',
+        title: sa.title,
+        courseOrGroup: `${sa.courseOffering?.subject?.code || ''} ${sa.courseOffering?.subject?.title || ''}`.trim(),
+        dueAt: sa.dueAt,
+      })),
+      ...sectionOfferings.flatMap((co) =>
+        (co.quizzes || []).map((qz) => ({
+          type: 'LMS Auto-Quiz',
+          title: qz.title,
+          courseOrGroup: `${co.subject?.code || ''} ${co.subject?.title || ''}`.trim(),
+          dueAt: qz.endsAt,
+        })),
+      ),
+    ]
+      .filter((d) => new Date(d.dueAt).getTime() >= Date.now() - 7 * 86400000)
+      .sort((a, b) => new Date(a.dueAt).getTime() - new Date(b.dueAt).getTime());
+
+    const upcomingClubEvents = clubMemberships.flatMap((cm: any) =>
+      (cm.club?.events || []).map((ev: any) => ({
+        clubName: cm.club?.name,
+        title: ev.title,
+        date: ev.eventDate || ev.date,
+        venue: ev.venue,
+      })),
+    );
 
     const student = {
       ...baseStudent,
@@ -397,6 +494,7 @@ export class AiAssistantService {
       attendanceRecords,
       marks,
       feeDues,
+      busPass,
     };
 
     const totalAtt = attendanceRecords.length;
@@ -434,6 +532,10 @@ export class AiAssistantService {
       pendingFee,
       activeDrives,
       activeSkillCourses,
+      sectionMaterials,
+      upcomingDeadlines,
+      upcomingClubEvents,
+      busPass,
     };
   }
 
@@ -551,6 +653,10 @@ export class AiAssistantService {
           pendingFee,
           activeDrives,
           activeSkillCourses,
+          sectionMaterials,
+          upcomingDeadlines,
+          upcomingClubEvents,
+          busPass,
         } = ctx;
 
         const primarySkills = student.skillProfile?.primarySkills || [];
@@ -578,10 +684,19 @@ export class AiAssistantService {
         const coursesText = student.skillEnrollments.length > 0
           ? student.skillEnrollments.map((se) => `${se.course.title} (${se.progressPct}%)`).join(', ')
           : 'None';
+        const materialsText = sectionMaterials.length > 0
+          ? sectionMaterials.slice(0, 12).map((m: any) => `${m.subjectCode} "${m.title}" by ${m.facultyName}`).join('; ')
+          : 'No faculty materials uploaded for your section yet';
+        const deadlinesText = upcomingDeadlines.length > 0
+          ? upcomingDeadlines.slice(0, 10).map((d: any) => `${d.type}: ${d.title} (${d.courseOrGroup}) due ${new Date(d.dueAt).toLocaleString('en-IN')}`).join('; ')
+          : 'No upcoming assignment or quiz deadlines';
+        const clubEventsText = upcomingClubEvents.length > 0
+          ? upcomingClubEvents.slice(0, 8).map((ev: any) => `${ev.clubName}: ${ev.title} on ${new Date(ev.date).toLocaleDateString('en-IN')} at ${ev.venue || 'Campus'}`).join('; ')
+          : 'No upcoming joined club events';
 
         contextData = `
 Student Full Profile & Activity:
-- Name: ${student.user.name} | Roll No: ${student.rollNo}
+- Name: ${student.user.name} | Roll No: ${student.rollNo} | Section: ${student.section?.name}
 - Department: ${student.department.name} (${student.department.code}) | Year ${student.currentYear}, Semester ${student.currentSemester} (${student.regulation?.code || 'R22'})
 - Headline / Bio: ${student.skillProfile?.bio || 'Not set'}
 - Technical Skills: ${allSkills.length > 0 ? allSkills.join(', ') : 'Not listed yet'}
@@ -589,17 +704,22 @@ Student Full Profile & Activity:
 - Projects (${student.projects.length}): ${projectsText}
 - Internships / Experience (${student.experiences.length}): ${expText}
 - Hackathons & Achievements (${student.achievements.length}): ${achText}
-- Campus Activity: Code Arena Solved=${solvedProblemsCount} problems, Streak=${student.codeStreaks?.currentStreak || 0} days (Longest: ${student.codeStreaks?.longestStreak || 0}), Clubs=${clubsText}, Skill Courses=${coursesText}
+- Section-Allocated Faculty Materials (${sectionMaterials.length}): ${materialsText}
+- Assignment & Quiz Last Dates / Deadlines (${upcomingDeadlines.length}): ${deadlinesText}
+- Joined Clubs: ${clubsText} | Joined Club Upcoming Events: ${clubEventsText}
+- Digital Bus Pass: ${busPass ? `ACTIVE (${busPass.passNumber} — ${busPass.busRoute?.routeName || 'Route'})` : ((student as any).usesBus ? 'Pending Bus Fee Clearance' : 'Not Enrolled')}
+- Campus Activity: Code Arena Solved=${solvedProblemsCount} problems, Streak=${student.codeStreaks?.currentStreak || 0} days, Skill Courses=${coursesText}
 - Attendance: ${attPct}% (${presentAtt}/${totalAtt} sessions)
 - Academic Marks: ${marksText}${estimatedCgpa ? ` | Est. CGPA: ${estimatedCgpa}` : ''}
 - Outstanding Fee Dues: ₹${pendingFee.toLocaleString('en-IN')}
 - Available Campus Skill Courses: ${activeSkillCourses.map((c) => `${c.title} [${c.tags}]`).join('; ')}
-- Active Placement Drives: ${activeDrives.map((d) => `${d.companyName} - ${d.role} (${d.packageLPA} LPA, Branches: ${d.eligibleBranches})`).join('; ')}
+- Active Placement Drives & Internships: ${activeDrives.map((d) => `${d.companyName} - ${d.role} (${d.packageLPA} LPA, Branches: ${d.eligibleBranches})`).join('; ')}
 `;
 
         citations.push(
           { type: 'PROFILE_STUDIO', id: student.id, title: 'Career Profile & Certificates', link: '/dashboard/student/profile' },
-          { type: 'SKILL_COURSES', id: 'lms', title: 'Campus Skill Courses & LMS', link: '/dashboard/lms' },
+          { type: 'SKILL_COURSES', id: 'lms', title: 'Section LMS Materials & Quizzes', link: '/dashboard/lms' },
+          { type: 'GROUP_CHATS', id: 'groups', title: 'Class Chats & PDF Assignments', link: '/dashboard/student/groups' },
           { type: 'ATTENDANCE_RECORD', id: student.id, title: 'Attendance Register', link: '/dashboard/student/attendance' },
         );
 
@@ -612,7 +732,42 @@ Student Full Profile & Activity:
 
         // Intelligent deterministic synthesis fallback when LLM API key is not configured
         const lower = q.toLowerCase();
-        if (lower.includes('resume') || lower.includes('cv')) {
+        if (lower.includes('material') || lower.includes('note') || lower.includes('syllabus') || lower.includes('slides') || lower.includes('uploaded')) {
+          defaultAnswer =
+            sectionMaterials.length > 0
+              ? `### Study Materials Uploaded for **${student.section?.name || 'Your Section'}** (${sectionMaterials.length})\n\n` +
+                sectionMaterials.slice(0, 10).map((m: any, idx: number) =>
+                  `${idx + 1}. **${m.title}** — *${m.subjectCode} (${m.subjectTitle})* by ${m.facultyName}`
+                ).join('\n') +
+                `\n\n👉 Open **Course LMS** to view or download these section-exclusive PDFs.`
+              : `No study materials have been uploaded by the faculty allocated to **${student.section?.name || 'your section'}** yet.`;
+        } else if (lower.includes('last date') || lower.includes('deadline') || lower.includes('due') || lower.includes('assignment') || lower.includes('quiz') || lower.includes('submit')) {
+          defaultAnswer =
+            upcomingDeadlines.length > 0
+              ? `### Upcoming Last Dates & Deadlines for **${student.user.name}**\n\n` +
+                upcomingDeadlines.slice(0, 10).map((d: any, idx: number) => {
+                  const isPast = new Date(d.dueAt) < new Date();
+                  return `${idx + 1}. **${d.title}** (${d.type} • ${d.courseOrGroup}) — Last Date: **${new Date(d.dueAt).toLocaleString('en-IN')}** ${isPast ? '(Closed)' : ''}`;
+                }).join('\n') +
+                `\n\n👉 Submit assignments as **PDF** inside **Groups** or attempt **Auto-Quizzes** in **Course LMS**.`
+              : `✅ You have no pending assignment or quiz deadlines right now!`;
+        } else if (lower.includes('club') || lower.includes('event')) {
+          defaultAnswer =
+            upcomingClubEvents.length > 0
+              ? `### Upcoming Events in Your Joined Clubs\n\n` +
+                upcomingClubEvents.map((ev: any, idx: number) =>
+                  `${idx + 1}. **${ev.title}** (${ev.clubName}) — ${new Date(ev.date).toLocaleDateString('en-IN')} @ ${ev.venue || 'Campus'}`
+                ).join('\n')
+              : student.clubMemberships.length > 0
+                ? `You have joined **${clubsText}**, and there are no upcoming events scheduled yet.`
+                : `You haven't joined any clubs yet! Visit **Clubs** in the sidebar to join campus clubs and see their upcoming events.`;
+        } else if (lower.includes('bus') || lower.includes('pass') || lower.includes('transport')) {
+          defaultAnswer = busPass
+            ? `### Digital Campus Bus Pass: **ACTIVE** (${busPass.passNumber})\n• **Route**: ${busPass.busRoute?.routeNumber} — ${busPass.busRoute?.routeName}\n• **Stop**: ${busPass.busStop?.stopName || 'Assigned Stop'}`
+            : (student as any).usesBus
+              ? `⚠️ You are enrolled for College Bus (₹${(student as any).busFee || 0}), and your Digital Bus Pass will unlock automatically once your Bus Fee is cleared.`
+              : `You are not currently registered for College Bus transport.`;
+        } else if (lower.includes('resume') || lower.includes('cv')) {
           defaultAnswer =
             `### Ready to Build Your ATS Resume, **${student.user.name}**!\n\n` +
             `I have pulled your verified campus data:\n` +
@@ -667,13 +822,14 @@ Student Full Profile & Activity:
         } else {
           defaultAnswer =
             `Hello **${student.user.name}** (${student.rollNo} • ${student.department.code} Year ${student.currentYear})!\n\n` +
-            `Here is your live campus & career snapshot:\n` +
+            `Here is your live campus snapshot:\n` +
             `• **Attendance**: ${attPct}% | **Fee Dues**: ₹${pendingFee.toLocaleString('en-IN')}\n` +
-            `• **Portfolio**: ${allSkills.length} skills, ${student.projects.length} projects, ${student.certifications.length} posted certificates, ${solvedProblemsCount} Code Arena problems solved\n\n` +
-            `Ask me to:\n` +
-            `1. **"Build my ATS resume"** or open the **AI Auto-Resume Studio** tab to download a real PDF resume built from your profile & certificates.\n` +
-            `2. **"What should I learn next?"** for a personalized skill & certification roadmap.\n` +
-            `3. Check your **attendance, marks, placement drives, or fees**.`;
+            `• **Section Materials**: ${sectionMaterials.length} uploaded | **Upcoming Deadlines**: ${upcomingDeadlines.length}\n` +
+            `• **Portfolio**: ${allSkills.length} skills, ${student.projects.length} projects, ${student.certifications.length} certificates, ${solvedProblemsCount} Code Arena problems\n\n` +
+            `Ask me about:\n` +
+            `1. **"Show materials uploaded by faculty"** or **"What are my assignment last dates?"**\n` +
+            `2. **"Build my ATS resume"** or **"What should I learn next?"**\n` +
+            `3. Check **attendance, marks, club events, bus pass, or fee dues**.`;
         }
       }
     } else if (role === 'FACULTY' || role === 'HOD') {
@@ -692,6 +848,9 @@ Student Full Profile & Activity:
 
       if (faculty) {
         const classes = faculty.courseOfferings.map((co) => `${co.subject.title} (${co.section.name})`).join(', ');
+        const allocatedSubjectIds = Array.from(new Set(faculty.courseOfferings.map((co) => co.subjectId)));
+        const allocatedSectionIds = Array.from(new Set(faculty.courseOfferings.map((co) => co.sectionId)));
+
         const deptStudents = await this.safeQuery(
           () =>
             this.prisma.student.findMany({
@@ -708,14 +867,74 @@ Student Full Profile & Activity:
           [],
         );
 
+        const subjectMarks = allocatedSubjectIds.length > 0
+          ? await this.safeQuery(
+              () =>
+                this.prisma.marks.findMany({
+                  where: {
+                    subjectId: { in: allocatedSubjectIds },
+                    student: allocatedSectionIds.length > 0 ? { sectionId: { in: allocatedSectionIds } } : { departmentId: faculty.departmentId },
+                  },
+                  include: {
+                    student: { include: { user: { select: { name: true } }, section: true } },
+                    subject: true,
+                  },
+                }),
+              [],
+            )
+          : [];
+
         const shortageList = deptStudents
           .map((s) => {
             const tot = s.attendanceRecords.length;
             const pres = s.attendanceRecords.filter((r) => r.status === 'PRESENT' || r.status === 'OD').length;
             const pct = tot > 0 ? Math.round((pres / tot) * 100) : 100;
-            return { name: s.user?.name, rollNo: s.rollNo, sec: s.section?.name, pct, tot };
+            return {
+              name: s.user?.name,
+              rollNo: s.rollNo,
+              sec: s.section?.name,
+              sectionId: s.sectionId,
+              pct,
+              tot,
+            };
           })
           .filter((x) => x.tot > 0 && x.pct < 75);
+
+        // Identify students in DANGER ZONE / LOW MARKS in Faculty's allocated subjects
+        const dangerZoneStudents: Array<{
+          rollNo: string;
+          name: string;
+          section: string;
+          subjectCode: string;
+          subjectTitle: string;
+          detail: string;
+        }> = [];
+
+        for (const m of subjectMarks) {
+          const midLow = (m.mid1 != null && m.mid1 < 12) || (m.mid2 != null && m.mid2 < 12);
+          const intLow = m.internal != null && m.internal < 15;
+          const finalLow = m.final != null && m.final < 40;
+          const extLow = m.external != null && m.external < 26;
+          if (midLow || intLow || finalLow || extLow) {
+            const parts: string[] = [];
+            if (m.mid1 != null) parts.push(`Mid1: ${m.mid1}`);
+            if (m.mid2 != null) parts.push(`Mid2: ${m.mid2}`);
+            if (m.internal != null) parts.push(`Int: ${m.internal}`);
+            if (m.external != null) parts.push(`Ext: ${m.external}`);
+            if (m.final != null) parts.push(`Final: ${m.final}`);
+            dangerZoneStudents.push({
+              rollNo: m.student?.rollNo || '',
+              name: m.student?.user?.name || 'Student',
+              section: m.student?.section?.name || '',
+              subjectCode: m.subject?.code || '',
+              subjectTitle: m.subject?.title || '',
+              detail: parts.join(', '),
+            });
+          }
+        }
+
+        // Also include attendance shortage students in faculty's allocated sections
+        const allocatedShortage = shortageList.filter((s) => allocatedSectionIds.includes(s.sectionId));
 
         const deptLeaveCount = role === 'HOD'
           ? await this.safeQuery(() => this.prisma.facultyLeave.count({ where: { status: 'PENDING' } }), 0)
@@ -723,14 +942,16 @@ Student Full Profile & Activity:
 
         contextData = `
 Role: ${role} | Name: ${faculty.user.name} (${faculty.empId}) | Scoped Department: ${faculty.department.name} (${faculty.department.code})
-Assigned Classes: ${classes || 'None assigned'}
-Department Students Count: ${deptStudents.length}
+Assigned Subjects & Sections: ${classes || 'None assigned'}
+Students in Danger Zone / Low Marks in Allocated Subjects (${dangerZoneStudents.length}): ${dangerZoneStudents.slice(0, 20).map((d) => `${d.rollNo} ${d.name} [Sec ${d.section} | ${d.subjectCode}: ${d.detail}]`).join('; ') || 'None'}
+Students Below 75% Attendance in Allocated Sections (${allocatedShortage.length}): ${allocatedShortage.slice(0, 15).map((s) => `${s.rollNo} ${s.name} (Sec ${s.sec}, ${s.pct}%)`).join('; ') || 'None'}
 Department Students Below 75% Attendance (${shortageList.length}): ${shortageList.slice(0, 10).map((s) => `${s.rollNo} ${s.name} (${s.sec}, ${s.pct}%)`).join('; ') || 'None'}
 Top Project Students in Dept: ${deptStudents.filter((s) => s.projects.length > 0).slice(0, 8).map((s) => `${s.user?.name} (${s.rollNo}, ${s.projects.length} projects, Skills: ${(s.skillProfile?.primarySkills || []).join('/')})`).join('; ') || 'None'}
 ${role === 'HOD' ? `Pending Faculty Leave Approvals: ${deptLeaveCount}` : ''}
 `;
         citations.push(
           { type: 'FACULTY_CLASSES', id: faculty.id, title: 'My Course Sections', link: '/dashboard/faculty/classes' },
+          { type: 'FACULTY_EVALUATION', id: faculty.id, title: 'Marks & Paper Evaluation', link: '/dashboard/faculty/evaluation' },
           { type: 'TALENT_DISCOVERY', id: faculty.departmentId, title: 'Department Talent Discovery', link: '/dashboard/faculty/talent' },
         );
         if (role === 'HOD') {
@@ -738,13 +959,29 @@ ${role === 'HOD' ? `Pending Faculty Leave Approvals: ${deptLeaveCount}` : ''}
         }
 
         const lower = q.toLowerCase();
-        if (lower.includes('attendance') || lower.includes('shortage') || lower.includes('risk')) {
+        if (lower.includes('danger') || lower.includes('low') || lower.includes('less') || lower.includes('fail') || lower.includes('weak') || lower.includes('mark')) {
+          defaultAnswer =
+            `### Danger Zone & Low Marks Alert — Your Allocated Subjects\n\n` +
+            `• **Assigned Subjects**: ${classes || 'None assigned'}\n` +
+            `• **Students with Low Marks (Danger Zone)**: **${dangerZoneStudents.length}**\n` +
+            `• **Students Below 75% Attendance (Allocated Sections)**: **${allocatedShortage.length}**\n\n` +
+            (dangerZoneStudents.length > 0
+              ? `**Students Requiring Attention (Low Marks):**\n` +
+                dangerZoneStudents.slice(0, 20).map((d, i) =>
+                  `${i + 1}. **${d.rollNo} — ${d.name}** (Sec ${d.section}, ${d.subjectCode} ${d.subjectTitle}) → \`${d.detail}\``
+                ).join('\n')
+              : '✅ No students currently have recorded low marks in your allocated subjects.') +
+            (allocatedShortage.length > 0
+              ? `\n\n**Attendance Shortage (<75%):**\n` +
+                allocatedShortage.slice(0, 12).map((s) => `- **${s.rollNo}** (${s.name}, Sec ${s.sec}): **${s.pct}%**`).join('\n')
+              : '');
+        } else if (lower.includes('attendance') || lower.includes('shortage') || lower.includes('risk')) {
           defaultAnswer =
             `### ${faculty.department.code} Attendance & Academic Alert Summary\n\n` +
-            `• **Department Students Monitored**: ${deptStudents.length}\n` +
-            `• **Students Below 75% Attendance**: **${shortageList.length}**\n` +
+            `• **Allocated Subjects At-Risk (Low Marks)**: **${dangerZoneStudents.length}**\n` +
+            `• **Department Students Below 75% Attendance**: **${shortageList.length}**\n` +
             (shortageList.length > 0
-              ? shortageList.slice(0, 8).map((s) => `  - **${s.rollNo}** (${s.name}, Sec ${s.sec}): **${s.pct}%**`).join('\n')
+              ? shortageList.slice(0, 10).map((s) => `  - **${s.rollNo}** (${s.name}, Sec ${s.sec}): **${s.pct}%**`).join('\n')
               : '  - ✅ No students in your department currently have recorded attendance below 75%.');
         } else if (lower.includes('talent') || lower.includes('project') || lower.includes('skill') || lower.includes('python') || lower.includes('hackathon')) {
           const matched = await this.searchTalentAi(q, faculty.departmentId, { role, sub: userId });
@@ -754,7 +991,7 @@ ${role === 'HOD' ? `Pending Faculty Leave Approvals: ${deptLeaveCount}` : ''}
                 matched.slice(0, 6).map((m) => `• **${m.name}** (${m.rollNo}, Sec ${m.section}) — ${m.matchedAspects.join(', ') || m.skills.slice(0, 4).join(', ')}`).join('\n')
               : `No ${faculty.department.code} students matched that specific technical query yet. Use **Student Talent Discovery** to search all skills & projects in your department.`;
         } else {
-          defaultAnswer = `Welcome **${faculty.user.name}** (${faculty.department.code}).\n\n• **Assigned Courses**: ${classes || 'None'}\n• **Department Cohort**: ${deptStudents.length} students (${shortageList.length} below 75% attendance)\n\nAsk me about section attendance shortages, marks analysis, or finding ${faculty.department.code} students with specific project/AI skills.`;
+          defaultAnswer = `Welcome **${faculty.user.name}** (${faculty.department.code}).\n\n• **Assigned Courses**: ${classes || 'None'}\n• **Danger Zone Students (Low Marks)**: **${dangerZoneStudents.length}** | **Attendance Shortage**: **${shortageList.length}**\n\nAsk me **"How many students are in danger zone in my subject?"**, section attendance shortages, or finding students with specific project/AI skills.`;
         }
       }
     } else if (role === 'PRINCIPAL') {

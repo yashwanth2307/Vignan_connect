@@ -94,7 +94,14 @@ export default function StudentInternshipsPage() {
 
             {/* Featured Internships Grid */}
             <div className="grid md:grid-cols-2 lg:grid-cols-3 gap-5">
-                {drives.filter(d => d.isActive).map((opp) => {
+                {drives
+                    .filter(d => d.isActive)
+                    .filter(d => {
+                        const hasDedicatedInternships = drives.some(x => x.isActive && (x.opportunityType === 'INTERNSHIP' || x.role?.toLowerCase().includes('intern')));
+                        if (!hasDedicatedInternships) return true;
+                        return d.opportunityType === 'INTERNSHIP' || d.role?.toLowerCase().includes('intern');
+                    })
+                    .map((opp) => {
                     const hasApplied = myApplications.some(a => a.driveId === opp.id);
                     const app = myApplications.find(a => a.driveId === opp.id);
 
@@ -121,7 +128,7 @@ export default function StudentInternshipsPage() {
                                 <div className="p-3 bg-gray-50 dark:bg-gray-900/60 rounded-xl border border-gray-100 dark:border-gray-800 text-xs space-y-1.5">
                                     <div className="flex justify-between">
                                         <span className="text-gray-500">Duration:</span>
-                                        <span className="font-semibold text-gray-900 dark:text-gray-100">3 - 6 Months</span>
+                                        <span className="font-semibold text-gray-900 dark:text-gray-100">{opp.duration || '3 - 6 Months'}</span>
                                     </div>
                                     <div className="flex justify-between">
                                         <span className="text-gray-500">Eligible Branches:</span>

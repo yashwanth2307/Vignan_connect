@@ -203,4 +203,17 @@ export class CreateStudentDto {
   @IsInt()
   @IsOptional()
   currentSemester?: number;
+
+  @ApiPropertyOptional({ enum: ['CONVENER', 'MANAGEMENT'], default: 'CONVENER' })
+  @IsString()
+  @IsOptional()
+  admissionQuota?: string;
+
+  @ApiPropertyOptional({ default: false })
+  @IsOptional()
+  usesBus?: boolean;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  busFee?: number;
 }

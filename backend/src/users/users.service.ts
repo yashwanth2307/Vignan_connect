@@ -83,6 +83,9 @@ export class UsersService {
             bloodGroup: dto.bloodGroup,
             aadharNumber: dto.aadharNumber,
             admissionType: dto.admissionType || 'REGULAR',
+            admissionQuota: (dto as any).admissionQuota === 'MANAGEMENT' ? 'MANAGEMENT' : 'CONVENER',
+            usesBus: Boolean((dto as any).usesBus),
+            busFee: Number((dto as any).busFee) || 0,
             category: dto.category,
             religion: dto.religion,
             nationality: dto.nationality || 'Indian',
@@ -237,67 +240,179 @@ export class UsersService {
     };
   }
 
-  // ── Bulk Upload Students from Excel Data ──
+  // ── Bulk Upload Students from Excel Data (Academic + Fee + Quota + Bus Details) ──
   async bulkCreateStudents(
     students: Array<{
       name: string;
       email: string;
       phone?: string;
+      studentPhone?: string;
+      parentName?: string;
+      parentPhone?: string;
+      fatherName?: string;
+      motherName?: string;
+      gender?: string;
+      dob?: string;
+      bloodGroup?: string;
+      aadharNumber?: string;
+      admissionType?: string;
+      admissionQuota?: string;
+      govtReimbursementStatus?: string;
+      govtReimbursementAmount?: number;
+      usesBus?: boolean | string;
+      busRouteId?: string;
+      busRouteNumber?: string;
+      busStopId?: string;
+      busStopName?: string;
+      busFee?: number;
+      currentYear?: number;
+      currentSemester?: number;
       rollNo: string;
       sectionId: string;
       departmentId: string;
       regulationId: string;
       batchStartYear: number;
       batchEndYear: number;
+      password?: string;
     }>,
   ) {
     const results: any[] = [];
     const errors: any[] = [];
 
+    const busRoutes = await (this.prisma as any).busRoute
+      .findMany({ include: { stops: true } })
+      .catch(() => []);
+
     for (const student of students) {
       try {
+        const cleanEmail = String(student.email || '').trim().toLowerCase();
+        const cleanRollNo = String(student.rollNo || '').trim().toUpperCase();
+        if (!student.name || !cleanEmail || !cleanRollNo) {
+          errors.push({ rollNo: cleanRollNo || 'ROW', error: 'Missing required name, email, or rollNo' });
+          continue;
+        }
+
         const existing = await this.prisma.user.findUnique({
-          where: { email: student.email },
+          where: { email: cleanEmail },
         });
         if (existing) {
-          errors.push({
-            rollNo: student.rollNo,
-            error: 'Email already exists',
-          });
+          errors.push({ rollNo: cleanRollNo, error: 'Email already exists' });
           continue;
         }
 
         const existingRoll = await this.prisma.student.findUnique({
-          where: { rollNo: student.rollNo },
+          where: { rollNo: cleanRollNo },
         });
         if (existingRoll) {
-          errors.push({
-            rollNo: student.rollNo,
-            error: 'Roll number already exists',
-          });
+          errors.push({ rollNo: cleanRollNo, error: 'Roll number already exists' });
           continue;
         }
 
-        // Password: student@{rollNo}
-        const password = `student@${student.rollNo}`;
+        // Normalize quota: CONVENER vs MANAGEMENT (Donation/NRI/Management)
+        const rawQuota = String(student.admissionQuota || 'CONVENER').trim().toUpperCase();
+        const admissionQuota =
+          rawQuota.includes('DONAT') ||
+          rawQuota.includes('MGMT') ||
+          rawQuota.includes('MANAGE') ||
+          rawQuota.includes('NRI')
+            ? 'MANAGEMENT'
+            : 'CONVENER';
+
+        // Parse bus transport preference and optionally resolve BusRoute & BusStop
+        const rawBus = String(student.usesBus ?? '').trim().toLowerCase();
+        const usesBus =
+          student.usesBus === true ||
+          ['true', 'yes', 'y', '1', 'bus', 'college bus'].includes(rawBus) ||
+          Boolean(student.busRouteId || student.busRouteNumber || Number(student.busFee) > 0);
+
+        let resolvedRouteId: string | null = student.busRouteId || null;
+        let resolvedStopId: string | null = student.busStopId || null;
+        let resolvedBusFee = Number(student.busFee) || 0;
+
+        if (usesBus && busRoutes.length > 0) {
+          let route = busRoutes.find((r: any) => r.id === resolvedRouteId);
+          if (!route && student.busRouteNumber) {
+            const rKey = String(student.busRouteNumber).trim().toLowerCase();
+            route = busRoutes.find(
+              (r: any) =>
+                r.routeNumber?.toLowerCase() === rKey ||
+                r.routeName?.toLowerCase().includes(rKey),
+            );
+          }
+          if (route) {
+            resolvedRouteId = route.id;
+            const stops = route.stops || [];
+            let stop = stops.find((st: any) => st.id === resolvedStopId);
+            if (!stop && student.busStopName) {
+              const sKey = String(student.busStopName).trim().toLowerCase();
+              stop = stops.find((st: any) => st.stopName?.toLowerCase().includes(sKey));
+            }
+            if (stop) {
+              resolvedStopId = stop.id;
+              if (!resolvedBusFee && stop.pickupFee > 0) resolvedBusFee = Number(stop.pickupFee);
+            }
+          }
+        }
+        if (usesBus && resolvedBusFee <= 0) resolvedBusFee = 18000;
+        if (!usesBus) {
+          resolvedRouteId = null;
+          resolvedStopId = null;
+          resolvedBusFee = 0;
+        }
+
+        const currSem = Math.min(8, Math.max(1, Number(student.currentSemester) || 1));
+        const currYear = Math.min(
+          4,
+          Math.max(1, Number(student.currentYear) || Math.ceil(currSem / 2)),
+        );
+        const govtStatus =
+          student.govtReimbursementStatus ||
+          (admissionQuota === 'CONVENER' ? 'PENDING' : 'NA');
+        const govtAmount =
+          student.govtReimbursementAmount !== undefined
+            ? Number(student.govtReimbursementAmount) || 0
+            : admissionQuota === 'CONVENER'
+              ? 35000
+              : 0;
+
+        const password = student.password?.trim() || `student@${cleanRollNo}`;
         const passwordHash = await this.authService.hashPassword(password);
 
         const result = await this.prisma.user.create({
           data: {
-            name: student.name,
-            email: student.email,
-            phone: student.phone,
+            name: student.name.trim(),
+            email: cleanEmail,
+            phone: student.phone ? String(student.phone).trim() : undefined,
             passwordHash,
             role: UserRole.STUDENT,
             student: {
               create: {
-                rollNo: student.rollNo,
+                rollNo: cleanRollNo,
                 sectionId: student.sectionId,
                 departmentId: student.departmentId,
                 regulationId: student.regulationId,
-                batchStartYear: student.batchStartYear,
-                batchEndYear: student.batchEndYear,
-              },
+                batchStartYear: Number(student.batchStartYear) || 2024,
+                batchEndYear: Number(student.batchEndYear) || 2028,
+                currentYear: currYear,
+                currentSemester: currSem,
+                gender: student.gender || undefined,
+                dob: student.dob ? new Date(student.dob) : undefined,
+                bloodGroup: student.bloodGroup || undefined,
+                aadharNumber: student.aadharNumber || undefined,
+                admissionType: student.admissionType || 'REGULAR',
+                admissionQuota,
+                govtReimbursementStatus: govtStatus,
+                govtReimbursementAmount: govtAmount,
+                usesBus,
+                busRouteId: resolvedRouteId,
+                busStopId: resolvedStopId,
+                busFee: resolvedBusFee,
+                studentPhone: student.studentPhone || student.phone || undefined,
+                parentName: student.parentName || student.fatherName || undefined,
+                parentPhone: student.parentPhone || undefined,
+                fatherName: student.fatherName || undefined,
+                motherName: student.motherName || undefined,
+              } as any,
             },
           },
           include: {
@@ -305,12 +420,57 @@ export class UsersService {
           },
         });
 
-        // Fire n8n webhook for bulk too
-        await this.webhooks.studentCreated(result, password);
+        // Auto-initialize FeeDues ledger so Fee Admin immediately sees year/quota/bus dues
+        if (result.student?.id) {
+          const yearBaseFees: Record<number, number> = { 1: 95000, 2: 85000, 3: 85000, 4: 80000 };
+          const tuitionFee = yearBaseFees[currYear] || 85000;
+          const totalFee = tuitionFee + resolvedBusFee;
+          try {
+            await (this.prisma as any).feeDues.upsert({
+              where: {
+                studentId_academicYear: {
+                  studentId: result.student.id,
+                  academicYear: '2026-2027',
+                },
+              },
+              update: {
+                yearLevel: currYear,
+                tuitionFee,
+                busFee: resolvedBusFee,
+                totalFee,
+                balanceDue: totalFee,
+                govtDues: govtAmount,
+                govtStatus,
+                busPassStatus: usesBus ? 'PENDING_PAYMENT' : 'INACTIVE',
+              },
+              create: {
+                studentId: result.student.id,
+                academicYear: '2026-2027',
+                yearLevel: currYear,
+                tuitionFee,
+                busFee: resolvedBusFee,
+                totalFee,
+                amountPaid: 0,
+                balanceDue: totalFee,
+                govtDues: govtAmount,
+                govtStatus,
+                busPassStatus: usesBus ? 'PENDING_PAYMENT' : 'INACTIVE',
+              },
+            });
+          } catch { /* non-fatal fee sync */ }
+        }
+
+        // Fire n8n webhook for bulk too (non-blocking)
+        this.webhooks.studentCreated(result, password).catch(() => {});
 
         results.push({
-          rollNo: student.rollNo,
+          rollNo: cleanRollNo,
           name: student.name,
+          admissionQuota,
+          usesBus,
+          busFee: resolvedBusFee,
+          year: currYear,
+          semester: currSem,
           status: 'created',
         });
       } catch (err: any) {

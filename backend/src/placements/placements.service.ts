@@ -32,8 +32,10 @@ export class PlacementsService {
         driveDate: new Date(dto.driveDate),
         deadline: new Date(dto.deadline),
         location: dto.location,
+        opportunityType: dto.opportunityType || 'PLACEMENT',
+        duration: dto.duration,
         createdById: userId,
-      },
+      } as any,
     });
 
     // Fire n8n webhook

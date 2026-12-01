@@ -2,6 +2,7 @@ import {
   Injectable,
   NotFoundException,
   BadRequestException,
+  ForbiddenException,
 } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { WebhookService } from '../webhooks/webhook.service';
@@ -74,7 +75,16 @@ export class ExamService {
       include: { section: { include: { students: true } } },
     });
 
-    const students = courseOfferings.flatMap((co) => co.section.students);
+    let students = courseOfferings.flatMap((co) => co.section.students);
+    if (students.length === 0) {
+      students = await this.prisma.student.findMany({
+        where: {
+          departmentId: examSession.semester.departmentId,
+          currentSemester: examSession.semester.number,
+        },
+        orderBy: { rollNo: 'asc' },
+      });
+    }
     const scripts: any[] = [];
 
     for (const student of students) {
@@ -93,18 +103,46 @@ export class ExamService {
     return { generated: scripts.length, scripts };
   }
 
+  async listSessionScripts(examSessionId: string) {
+    return this.prisma.answerScript.findMany({
+      where: { examSessionId },
+      include: {
+        student: { include: { user: { select: { name: true, email: true } } } },
+        evaluationTask: {
+          include: {
+            assignedFaculty: { include: { user: { select: { name: true, email: true } } } },
+          },
+        },
+      },
+      orderBy: { createdAt: 'desc' },
+    });
+  }
+
+  async attachScriptScan(scriptId: string, fileUrl?: string) {
+    const script = await this.prisma.answerScript.findUnique({ where: { id: scriptId } });
+    if (!script) throw new NotFoundException('Answer script not found');
+    return this.prisma.answerScript.update({
+      where: { id: scriptId },
+      data: {
+        fileUrl: fileUrl || script.fileUrl || `/uploads/scripts/${script.barcodeValue}.pdf`,
+        uploadedAt: new Date(),
+      },
+    });
+  }
+
   // ── Distribute Scripts to Faculty for Evaluation ──
-  async distributeScripts(examSessionId: string) {
+  async distributeScripts(examSessionId: string, preferredFacultyId?: string) {
     const scripts = await this.prisma.answerScript.findMany({
       where: { examSessionId, evaluationTask: null },
       include: { student: true },
     });
 
     if (scripts.length === 0)
-      throw new BadRequestException('No scripts to distribute');
+      throw new BadRequestException('No unallocated scripts to distribute');
 
     const examSession = await this.prisma.examSession.findUnique({
       where: { id: examSessionId },
+      include: { semester: true },
     });
 
     const faculty = await this.prisma.faculty.findMany({
@@ -116,15 +154,17 @@ export class ExamService {
     if (faculty.length === 0)
       throw new BadRequestException('No faculty available for evaluation');
 
+    // Prefer faculty who teach this subject or preferredFacultyId if passed
+    const preferred = preferredFacultyId ? faculty.find((f) => f.id === preferredFacultyId || f.userId === preferredFacultyId) : null;
+
     const tasks: any[] = [];
     for (let i = 0; i < scripts.length; i++) {
       const script = scripts[i];
-      let assignedFaculty = faculty[i % faculty.length];
-      const studentSection = script.student.sectionId;
-      const alternativeFaculty = faculty.find(
-        (f) => !f.courseOfferings.some((co) => co.sectionId === studentSection),
-      );
-      if (alternativeFaculty) assignedFaculty = alternativeFaculty;
+      let assignedFaculty = preferred || faculty[i % faculty.length];
+      if (!preferred) {
+        const subjectFaculty = faculty.find((f) => f.courseOfferings.length > 0);
+        if (subjectFaculty) assignedFaculty = subjectFaculty;
+      }
 
       const task = await this.prisma.evaluationTask.create({
         data: {
@@ -143,18 +183,103 @@ export class ExamService {
   async getMyEvaluationTasks(userId: string) {
     const faculty = await this.prisma.faculty.findUnique({ where: { userId } });
     if (!faculty) return [];
-    return this.prisma.evaluationTask.findMany({
+    const tasks = await this.prisma.evaluationTask.findMany({
       where: { assignedFacultyId: faculty.id },
       include: {
         answerScript: {
           include: {
-            examSession: { include: { subject: true } },
+            examSession: { include: { subject: true, semester: true } },
             student: { include: { user: { select: { name: true } } } },
           },
         },
       },
       orderBy: { createdAt: 'desc' },
     });
+
+    // Attach existing marks so Faculty sees what was already entered
+    return Promise.all(
+      tasks.map(async (t) => {
+        const existingMarks = await this.prisma.marks.findUnique({
+          where: {
+            studentId_subjectId_semesterId: {
+              studentId: t.answerScript.studentId,
+              subjectId: t.answerScript.examSession.subjectId,
+              semesterId: t.answerScript.examSession.semesterId,
+            },
+          },
+        });
+        return { ...t, marksRecord: existingMarks };
+      }),
+    );
+  }
+
+  // ── Faculty: Submit Evaluated Marks for Allocated Script ──
+  async submitEvaluationTask(
+    taskId: string,
+    body: { marksObtained: number; remarks?: string },
+    userId: string,
+  ) {
+    const faculty = await this.prisma.faculty.findUnique({ where: { userId } });
+    if (!faculty) throw new ForbiddenException('Not a faculty member');
+
+    const task = await this.prisma.evaluationTask.findUnique({
+      where: { id: taskId },
+      include: {
+        answerScript: { include: { examSession: true } },
+      },
+    });
+    if (!task) throw new NotFoundException('Evaluation task not found');
+    if (task.assignedFacultyId !== faculty.id) {
+      throw new ForbiddenException('This paper is not allocated to you');
+    }
+
+    const score = Math.max(0, Math.min(100, Number(body.marksObtained) || 0));
+    const existing = await this.prisma.marks.findUnique({
+      where: {
+        studentId_subjectId_semesterId: {
+          studentId: task.answerScript.studentId,
+          subjectId: task.answerScript.examSession.subjectId,
+          semesterId: task.answerScript.examSession.semesterId,
+        },
+      },
+    });
+
+    const internal = existing?.internal ?? Math.min(30, Math.round(score * 0.3));
+    const finalScore = Math.min(100, (existing?.internal ?? 0) + score <= 100 ? score : score);
+
+    const marks = await this.prisma.marks.upsert({
+      where: {
+        studentId_subjectId_semesterId: {
+          studentId: task.answerScript.studentId,
+          subjectId: task.answerScript.examSession.subjectId,
+          semesterId: task.answerScript.examSession.semesterId,
+        },
+      },
+      update: {
+        external: score,
+        final: finalScore,
+        status: 'SUBMITTED',
+      },
+      create: {
+        studentId: task.answerScript.studentId,
+        subjectId: task.answerScript.examSession.subjectId,
+        semesterId: task.answerScript.examSession.semesterId,
+        internal,
+        external: score,
+        final: finalScore,
+        status: 'SUBMITTED',
+      },
+    });
+
+    const updatedTask = await this.prisma.evaluationTask.update({
+      where: { id: taskId },
+      data: {
+        status: 'SUBMITTED',
+        submittedAt: new Date(),
+      },
+    });
+
+    return { task: updatedTask, marks };
   }
 
   // ── Submit individual marks ──
@@ -460,42 +585,74 @@ export class ExamService {
       orderBy: { createdAt: 'desc' },
     });
 
-    // Enrich each ticket with student details, exam config, and registered subjects
+    // Enrich each ticket with student details, exam config, admin-added semester subjects, and exam branch timetable
     const enrichedTickets = await Promise.all(
       tickets.map(async (t) => {
-        let subjects = t.semester.examSessions.map((es, idx) => ({
-          sNo: idx + 1,
-          subjectCode: es.subject.code,
-          subjectName: es.subject.title,
-          date: es.date,
-          slot: es.slot,
-          timeString:
-            es.slot === 'FN' ? '09:30 AM - 12:30 PM' : '02:00 PM - 05:00 PM',
-        }));
-
-        if (subjects.length === 0) {
-          const semSubjects = await this.prisma.subject.findMany({
-            where: {
-              departmentId: student.departmentId,
-              semesterNumber: t.semester.number,
-            },
-            orderBy: { code: 'asc' },
-          });
-          subjects = semSubjects.map((s, idx) => ({
-            sNo: idx + 1,
-            subjectCode: s.code,
-            subjectName: s.title,
-            date: new Date(),
-            slot: 'FN',
-            timeString: '09:30 AM - 12:30 PM',
-          }));
+        const sessionBySubjectId = new Map<string, any>();
+        for (const es of t.semester.examSessions) {
+          sessionBySubjectId.set(es.subjectId, es);
         }
+
+        const adminSubjects = await this.prisma.subject.findMany({
+          where: {
+            departmentId: student.departmentId,
+            semesterNumber: t.semester.number,
+          },
+          orderBy: { code: 'asc' },
+        });
+
+        const regFilteredSubjects = adminSubjects.filter(
+          (s) => !s.regulationId || s.regulationId === student.regulationId,
+        );
+        const baseSubjects =
+          regFilteredSubjects.length > 0 ? regFilteredSubjects : adminSubjects;
+
+        const mergedMap = new Map<string, any>();
+        for (const sub of baseSubjects) {
+          const es = sessionBySubjectId.get(sub.id);
+          const slot = es?.slot || 'FN';
+          mergedMap.set(sub.id, {
+            sNo: 0,
+            subjectCode: sub.code,
+            subjectName: sub.title,
+            date: es?.date || null,
+            slot,
+            timeString:
+              slot === 'FN' ? '09:30 AM - 12:30 PM' : '02:00 PM - 05:00 PM',
+          });
+        }
+
+        for (const es of t.semester.examSessions) {
+          if (!mergedMap.has(es.subjectId)) {
+            const slot = es.slot || 'FN';
+            mergedMap.set(es.subjectId, {
+              sNo: 0,
+              subjectCode: es.subject.code,
+              subjectName: es.subject.title,
+              date: es.date,
+              slot,
+              timeString:
+                slot === 'FN' ? '09:30 AM - 12:30 PM' : '02:00 PM - 05:00 PM',
+            });
+          }
+        }
+
+        const subjects = Array.from(mergedMap.values())
+          .sort((a, b) => {
+            if (a.date && b.date) return new Date(a.date).getTime() - new Date(b.date).getTime();
+            if (a.date) return -1;
+            if (b.date) return 1;
+            return String(a.subjectCode).localeCompare(String(b.subjectCode));
+          })
+          .map((item, idx) => ({ ...item, sNo: idx + 1 }));
 
         return {
           ...t,
           student: {
             id: student.id,
             rollNo: student.rollNo,
+            currentYear: student.currentYear,
+            currentSemester: student.currentSemester,
             user: student.user,
             department: student.department,
             regulation: student.regulation,

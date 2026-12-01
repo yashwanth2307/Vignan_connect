@@ -51,22 +51,7 @@ export class UsersController {
   @Roles(UserRole.ADMIN, UserRole.PRINCIPAL)
   @RequirePermissions('ADD_STUDENTS')
   @ApiOperation({ summary: 'Bulk upload students from parsed Excel data' })
-  bulkCreateStudents(
-    @Body()
-    body: {
-      students: Array<{
-        name: string;
-        email: string;
-        phone?: string;
-        rollNo: string;
-        sectionId: string;
-        departmentId: string;
-        regulationId: string;
-        batchStartYear: number;
-        batchEndYear: number;
-      }>;
-    },
-  ) {
+  bulkCreateStudents(@Body() body: { students: any[] }) {
     return this.usersService.bulkCreateStudents(body.students);
   }
 

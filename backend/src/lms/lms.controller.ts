@@ -38,8 +38,8 @@ export class LmsController {
   @Get('courses/:id')
   @Roles(UserRole.FACULTY, UserRole.HOD, UserRole.STUDENT)
   @ApiOperation({ summary: 'Get course details with materials, assignments, quizzes' })
-  getCourseDetails(@Param('id') id: string) {
-    return this.service.getCourseDetails(id);
+  getCourseDetails(@Param('id') id: string, @Req() req: any) {
+    return this.service.getCourseDetails(id, req.user.sub, req.user.role);
   }
 
   @Post('courses/:id/enroll')

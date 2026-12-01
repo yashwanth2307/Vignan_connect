@@ -98,8 +98,8 @@ export class LmsService {
     }));
   }
 
-  // ── Course Details ──
-  async getCourseDetails(courseOfferingId: string) {
+  // ── Course Details (Section-Isolated for Students) ──
+  async getCourseDetails(courseOfferingId: string, userId?: string, role?: string) {
     const co = await this.prisma.courseOffering.findUnique({
       where: { id: courseOfferingId },
       include: {
@@ -125,6 +125,20 @@ export class LmsService {
     });
 
     if (!co) throw new NotFoundException('Course offering not found');
+
+    if (role === 'STUDENT' && userId) {
+      const student = await this.prisma.student.findUnique({ where: { userId } });
+      if (!student || student.sectionId !== co.sectionId) {
+        throw new ForbiddenException(
+          'Access restricted: you can only access courses and materials allocated to your section',
+        );
+      }
+      // Show only materials uploaded by the faculty allocated to this section's offering
+      co.materials = co.materials.filter(
+        (m) => !m.createdById || m.createdById === co.faculty.userId,
+      );
+    }
+
     return co;
   }
 
@@ -132,6 +146,11 @@ export class LmsService {
   async enroll(userId: string, courseOfferingId: string) {
     const student = await this.prisma.student.findUnique({ where: { userId } });
     if (!student) throw new NotFoundException('Student profile not found');
+
+    const co = await this.prisma.courseOffering.findUnique({ where: { id: courseOfferingId } });
+    if (!co || co.sectionId !== student.sectionId) {
+      throw new ForbiddenException('You can only enroll in courses allocated to your own section');
+    }
 
     const existing = await this.prisma.courseEnrollment.findUnique({
       where: {
@@ -154,8 +173,25 @@ export class LmsService {
     });
   }
 
-  // ── Materials ──
+  // ── Materials (Strict Section Faculty Ownership) ──
   async createMaterial(userId: string, courseOfferingId: string, data: { title: string; fileUrl: string }) {
+    const co = await this.prisma.courseOffering.findUnique({
+      where: { id: courseOfferingId },
+      include: { faculty: true, subject: true },
+    });
+    if (!co) throw new NotFoundException('Course offering not found');
+
+    const uploader = await this.prisma.faculty.findUnique({ where: { userId } });
+    const uploaderUser = await this.prisma.user.findUnique({ where: { id: userId } });
+    const isDeptHod =
+      uploaderUser?.role === 'HOD' && uploader?.departmentId === co.subject.departmentId;
+
+    if (co.faculty.userId !== userId && !isDeptHod) {
+      throw new ForbiddenException(
+        'Only the faculty allocated to this section course offering can upload study materials',
+      );
+    }
+
     return this.prisma.material.create({
       data: {
         courseOfferingId,

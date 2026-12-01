@@ -38,9 +38,13 @@ export class ClubsController {
   @Roles(UserRole.ADMIN, UserRole.HOD, UserRole.FACULTY)
   @ApiOperation({ summary: 'Create a new club' })
   createClub(
-    @Body() body: { name: string; description?: string; category?: string; coordinatorId: string },
+    @Body() body: { name: string; description?: string; category?: string; coordinatorId?: string },
+    @Req() req: any,
   ) {
-    return this.service.createClub(body);
+    return this.service.createClub({
+      ...body,
+      coordinatorId: body.coordinatorId || req.user.sub,
+    });
   }
 
   @Post(':id/join')

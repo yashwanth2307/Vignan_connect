@@ -28,8 +28,10 @@ export class ClubsService {
       include: {
         coordinator: { select: { name: true, email: true } },
         members: { select: { student: { select: { userId: true } } } },
+        events: { orderBy: { eventDate: 'asc' } },
         _count: { select: { members: true, events: true } },
       },
+      orderBy: { name: 'asc' },
     });
   }
 

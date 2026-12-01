@@ -59,7 +59,9 @@ function AttendanceContent() {
                 hourIndex: +selectedHour,
             });
             setSession(data.session);
-            const studentsList = data.students || [];
+            const studentsList = [...(data.students || [])].sort((a: any, b: any) =>
+                (a.rollNo || '').localeCompare(b.rollNo || '', undefined, { numeric: true, sensitivity: 'base' })
+            );
             setStudents(studentsList);
             const defaultMap: Record<string, AttStatus> = {};
             studentsList.forEach((s: any) => { defaultMap[s.id] = 'PRESENT'; });
@@ -294,40 +296,84 @@ function AttendanceContent() {
                         </CardContent>
                     </Card>
 
-                    <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-2">
-                        {students.map((s, i) => {
-                            const status = attendanceMap[s.id] || 'PRESENT';
-                            const meta = STATUS_META[status];
-                            const IconComp = meta.icon;
-                            return (
-                                <motion.div key={s.id} initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: i * 0.015 }}>
-                                    <button
-                                        onClick={() => cycleStatus(s.id)}
-                                        className={`w-full flex items-center gap-3 p-3 rounded-xl border transition-all text-left ${meta.bgColor} ${meta.borderColor}`}
-                                    >
-                                        <div className={`w-9 h-9 rounded-full flex items-center justify-center shrink-0 transition-colors
-                                            ${status === 'PRESENT' ? 'bg-green-500 text-white' :
-                                            status === 'ABSENT' ? 'bg-red-500 text-white' :
-                                            status === 'LATE' ? 'bg-yellow-500 text-white' :
-                                            status === 'OD' ? 'bg-blue-500 text-white' : 'bg-purple-500 text-white'}`}>
-                                            <IconComp className="w-5 h-5" />
-                                        </div>
-                                        <div className="flex-1 min-w-0">
-                                            <p className="font-medium text-sm truncate">{s.user?.name}</p>
-                                            <p className="text-xs text-[hsl(var(--muted-foreground))]">{s.rollNo}</p>
-                                        </div>
-                                        <Badge className={`text-[10px] shrink-0 
-                                            ${status === 'PRESENT' ? 'bg-green-100 text-green-700 border-green-200' :
-                                            status === 'ABSENT' ? 'bg-red-100 text-red-700 border-red-200' :
-                                            status === 'LATE' ? 'bg-yellow-100 text-yellow-700 border-yellow-200' :
-                                            status === 'OD' ? 'bg-blue-100 text-blue-700 border-blue-200' :
-                                            'bg-purple-100 text-purple-700 border-purple-200'}`}>
-                                            {meta.label.toUpperCase()}
-                                        </Badge>
-                                    </button>
-                                </motion.div>
-                            );
-                        })}
+                    <div className="rounded-xl border border-[hsl(var(--border))] overflow-hidden bg-[hsl(var(--card))]">
+                        <table className="w-full text-sm">
+                            <thead>
+                                <tr className="bg-[hsl(var(--muted))] border-b border-[hsl(var(--border))] text-xs uppercase tracking-wider text-[hsl(var(--muted-foreground))]">
+                                    <th className="py-2.5 px-3 text-left w-12">#</th>
+                                    <th className="py-2.5 px-3 text-left">Roll No</th>
+                                    <th className="py-2.5 px-3 text-left">Student Name</th>
+                                    <th className="py-2.5 px-3 text-center">Present / Absent</th>
+                                    <th className="py-2.5 px-3 text-right hidden sm:table-cell">Other Status</th>
+                                </tr>
+                            </thead>
+                            <tbody className="divide-y divide-[hsl(var(--border)/0.5)]">
+                                {[...students]
+                                    .sort((a, b) => (a.rollNo || '').localeCompare(b.rollNo || '', undefined, { numeric: true, sensitivity: 'base' }))
+                                    .map((s, i) => {
+                                        const status = attendanceMap[s.id] || 'PRESENT';
+                                        const rowBg =
+                                            status === 'ABSENT'
+                                                ? 'bg-red-50/60 dark:bg-red-950/20'
+                                                : status === 'PRESENT'
+                                                    ? 'bg-green-50/30 dark:bg-green-950/10'
+                                                    : 'bg-amber-50/40 dark:bg-amber-950/15';
+                                        return (
+                                            <tr key={s.id} className={`${rowBg} transition-colors`}>
+                                                <td className="py-2.5 px-3 text-xs text-[hsl(var(--muted-foreground))] font-mono">
+                                                    {i + 1}
+                                                </td>
+                                                <td className="py-2.5 px-3 font-mono font-semibold text-xs sm:text-sm">
+                                                    {s.rollNo}
+                                                </td>
+                                                <td className="py-2.5 px-3 font-medium">
+                                                    {s.user?.name}
+                                                </td>
+                                                <td className="py-2.5 px-3">
+                                                    <div className="flex items-center justify-center gap-4">
+                                                        <label className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full border cursor-pointer text-xs font-semibold transition-all ${status === 'PRESENT' ? 'bg-green-600 text-white border-green-600 shadow-xs' : 'border-[hsl(var(--border))] text-[hsl(var(--muted-foreground))] hover:bg-green-50 dark:hover:bg-green-950/30'}`}>
+                                                            <input
+                                                                type="radio"
+                                                                name={`att-${s.id}`}
+                                                                value="PRESENT"
+                                                                checked={status === 'PRESENT'}
+                                                                onChange={() => setAttendanceMap(prev => ({ ...prev, [s.id]: 'PRESENT' }))}
+                                                                className="accent-green-600 w-3.5 h-3.5"
+                                                            />
+                                                            Present
+                                                        </label>
+                                                        <label className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full border cursor-pointer text-xs font-semibold transition-all ${status === 'ABSENT' ? 'bg-red-600 text-white border-red-600 shadow-xs' : 'border-[hsl(var(--border))] text-[hsl(var(--muted-foreground))] hover:bg-red-50 dark:hover:bg-red-950/30'}`}>
+                                                            <input
+                                                                type="radio"
+                                                                name={`att-${s.id}`}
+                                                                value="ABSENT"
+                                                                checked={status === 'ABSENT'}
+                                                                onChange={() => setAttendanceMap(prev => ({ ...prev, [s.id]: 'ABSENT' }))}
+                                                                className="accent-red-600 w-3.5 h-3.5"
+                                                            />
+                                                            Absent
+                                                        </label>
+                                                    </div>
+                                                </td>
+                                                <td className="py-2.5 px-3 text-right hidden sm:table-cell">
+                                                    <div className="inline-flex gap-1">
+                                                        {(['LATE', 'OD', 'ML'] as AttStatus[]).map(st => (
+                                                            <button
+                                                                key={st}
+                                                                type="button"
+                                                                onClick={() => setAttendanceMap(prev => ({ ...prev, [s.id]: st }))}
+                                                                className={`px-2 py-0.5 rounded text-[11px] font-semibold border transition-colors ${status === st ? 'bg-blue-600 text-white border-blue-600' : 'border-[hsl(var(--border))] text-[hsl(var(--muted-foreground))] hover:bg-[hsl(var(--muted))]'}`}
+                                                            >
+                                                                {st}
+                                                            </button>
+                                                        ))}
+                                                    </div>
+                                                </td>
+                                            </tr>
+                                        );
+                                    })}
+                            </tbody>
+                        </table>
                     </div>
 
                     {students.length === 0 && (

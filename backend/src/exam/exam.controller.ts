@@ -52,6 +52,13 @@ export class ExamController {
     return this.service.listExamSessions(semesterId);
   }
 
+  @Get('sessions/:id/scripts')
+  @Roles(UserRole.EXAM_CELL, UserRole.ADMIN)
+  @ApiOperation({ summary: 'List answer scripts for an exam session' })
+  listSessionScripts(@Param('id') id: string) {
+    return this.service.listSessionScripts(id);
+  }
+
   @Post('sessions/:id/generate-scripts')
   @Roles(UserRole.EXAM_CELL, UserRole.ADMIN)
   @ApiOperation({ summary: 'Generate barcoded answer scripts' })
@@ -59,19 +66,43 @@ export class ExamController {
     return this.service.generateAnswerScripts(id);
   }
 
+  @Post('scripts/:scriptId/scan')
+  @Roles(UserRole.EXAM_CELL, UserRole.ADMIN)
+  @ApiOperation({ summary: 'Attach scanned paper URL or mark script scanned' })
+  attachScriptScan(
+    @Param('scriptId') scriptId: string,
+    @Body() body: { fileUrl?: string },
+  ) {
+    return this.service.attachScriptScan(scriptId, body.fileUrl);
+  }
+
   @Post('sessions/:id/distribute')
   @Roles(UserRole.EXAM_CELL, UserRole.ADMIN)
   @ApiOperation({ summary: 'Distribute scripts for evaluation' })
-  distribute(@Param('id') id: string) {
-    return this.service.distributeScripts(id);
+  distribute(
+    @Param('id') id: string,
+    @Body() body?: { facultyId?: string },
+  ) {
+    return this.service.distributeScripts(id, body?.facultyId);
   }
 
-  // ── Faculty Marks ──
+  // ── Faculty Marks & Paper Evaluation ──
   @Get('evaluations/my')
   @Roles(UserRole.FACULTY, UserRole.HOD)
   @ApiOperation({ summary: 'Get my evaluation tasks' })
   getMyEvaluations(@Req() req: any) {
     return this.service.getMyEvaluationTasks(req.user.sub);
+  }
+
+  @Post('evaluations/:taskId/submit')
+  @Roles(UserRole.FACULTY, UserRole.HOD)
+  @ApiOperation({ summary: 'Submit evaluated marks for an allocated answer script' })
+  submitEvaluationTask(
+    @Param('taskId') taskId: string,
+    @Body() body: { marksObtained: number; remarks?: string },
+    @Req() req: any,
+  ) {
+    return this.service.submitEvaluationTask(taskId, body, req.user.sub);
   }
 
   @Post('marks')

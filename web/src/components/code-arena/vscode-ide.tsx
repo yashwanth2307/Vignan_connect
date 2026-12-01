@@ -2,6 +2,7 @@
 
 import React, { useState, useRef, useCallback, useEffect } from 'react';
 import Editor, { OnMount } from '@monaco-editor/react';
+import api from '@/lib/api';
 import {
   Play, Terminal as TerminalIcon, X, ChevronDown,
   CheckCircle2, XCircle, Loader2,
@@ -10,16 +11,16 @@ import {
   Activity, HardDrive
 } from 'lucide-react';
 
-// ── Language configs ───────────────────────────────────────────────────
+// ── Language configs (Python, C, Java prioritized at top) ──────────────
 const LANGUAGES = [
-  { id: 'javascript', label: 'JavaScript', ext: '.js', icon: '🟨', pistonId: 'javascript', version: '18.15.0', template: '// V-Connect Code Arena — JavaScript\n\nfunction solve(input) {\n  // Write your solution here\n  const lines = input.trim().split("\\n");\n  \n  return "Hello, V-Connect!";\n}\n\n// Read input\nconst input = require("fs").readFileSync("/dev/stdin", "utf8");\nconsole.log(solve(input));\n' },
-  { id: 'python', label: 'Python', ext: '.py', icon: '🐍', pistonId: 'python', version: '3.10.0', template: '# V-Connect Code Arena — Python\n\ndef solve():\n    # Write your solution here\n    n = int(input())\n    print(f"Hello, V-Connect! n = {n}")\n\nsolve()\n' },
-  { id: 'cpp', label: 'C++', ext: '.cpp', icon: '⚙️', pistonId: 'c++', version: '10.2.0', template: '// V-Connect Code Arena — C++\n#include <bits/stdc++.h>\nusing namespace std;\n\nint main() {\n    ios_base::sync_with_stdio(false);\n    cin.tie(NULL);\n    \n    int n;\n    cin >> n;\n    \n    cout << "Hello, V-Connect! n = " << n << endl;\n    \n    return 0;\n}\n' },
-  { id: 'java', label: 'Java', ext: '.java', icon: '☕', pistonId: 'java', version: '15.0.2', template: '// V-Connect Code Arena — Java\nimport java.util.*;\n\npublic class Main {\n    public static void main(String[] args) {\n        Scanner sc = new Scanner(System.in);\n        int n = sc.nextInt();\n        \n        System.out.println("Hello, V-Connect! n = " + n);\n    }\n}\n' },
-  { id: 'typescript', label: 'TypeScript', ext: '.ts', icon: '🔷', pistonId: 'typescript', version: '5.0.3', template: '// V-Connect Code Arena — TypeScript\n\nfunction solve(input: string): string {\n  const lines = input.trim().split("\\n");\n  const n = parseInt(lines[0]);\n  \n  return `Hello, V-Connect! n = ${n}`;\n}\n\nconsole.log(solve("5"));\n' },
-  { id: 'c', label: 'C', ext: '.c', icon: '🔧', pistonId: 'c', version: '10.2.0', template: '// V-Connect Code Arena — C\n#include <stdio.h>\n\nint main() {\n    int n;\n    scanf("%d", &n);\n    \n    printf("Hello, V-Connect! n = %d\\n", n);\n    \n    return 0;\n}\n' },
-  { id: 'rust', label: 'Rust', ext: '.rs', icon: '🦀', pistonId: 'rust', version: '1.68.2', template: '// V-Connect Code Arena — Rust\nuse std::io;\n\nfn main() {\n    let mut input = String::new();\n    io::stdin().read_line(&mut input).unwrap();\n    let n: i32 = input.trim().parse().unwrap();\n    \n    println!("Hello, V-Connect! n = {}", n);\n}\n' },
-  { id: 'go', label: 'Go', ext: '.go', icon: '🐹', pistonId: 'go', version: '1.16.2', template: '// V-Connect Code Arena — Go\npackage main\n\nimport "fmt"\n\nfunc main() {\n    var n int\n    fmt.Scan(&n)\n    \n    fmt.Printf("Hello, V-Connect! n = %d\\n", n)\n}\n' },
+  { id: 'python', label: 'Python', ext: '.py', icon: '🐍', pistonId: 'python', version: '3.14', template: '# V-Connect Code Arena — Python\n\ndef solve():\n    # Write your solution here\n    data = input().strip()\n    print(data)\n\nsolve()\n' },
+  { id: 'c', label: 'C', ext: '.c', icon: '🔧', pistonId: 'c', version: '17', template: '// V-Connect Code Arena — C\n#include <stdio.h>\n\nint main() {\n    int n = 0;\n    if (scanf("%d", &n) == 1) {\n        printf("%d\\n", n);\n    }\n    return 0;\n}\n' },
+  { id: 'java', label: 'Java', ext: '.java', icon: '☕', pistonId: 'java', version: '22', template: '// V-Connect Code Arena — Java\nimport java.util.*;\n\npublic class Main {\n    public static void main(String[] args) {\n        Scanner sc = new Scanner(System.in);\n        if (sc.hasNextInt()) {\n            int n = sc.nextInt();\n            System.out.println(n);\n        }\n    }\n}\n' },
+  { id: 'cpp', label: 'C++', ext: '.cpp', icon: '⚙️', pistonId: 'c++', version: '17', template: '// V-Connect Code Arena — C++\n#include <bits/stdc++.h>\nusing namespace std;\n\nint main() {\n    ios_base::sync_with_stdio(false);\n    cin.tie(NULL);\n    int n;\n    if (cin >> n) cout << n << endl;\n    return 0;\n}\n' },
+  { id: 'javascript', label: 'JavaScript', ext: '.js', icon: '🟨', pistonId: 'javascript', version: '20', template: '// V-Connect Code Arena — JavaScript\n\nfunction solve(input) {\n  return input.trim();\n}\n\nconst input = require("fs").readFileSync("/dev/stdin", "utf8");\nconsole.log(solve(input));\n' },
+  { id: 'typescript', label: 'TypeScript', ext: '.ts', icon: '🔷', pistonId: 'typescript', version: '5.6', template: '// V-Connect Code Arena — TypeScript\nfunction solve(input: string): string { return input.trim(); }\nconsole.log(solve("5"));\n' },
+  { id: 'rust', label: 'Rust', ext: '.rs', icon: '🦀', pistonId: 'rust', version: '1.80', template: '// V-Connect Code Arena — Rust\nuse std::io;\nfn main() {\n    let mut s = String::new();\n    io::stdin().read_line(&mut s).unwrap();\n    println!("{}", s.trim());\n}\n' },
+  { id: 'go', label: 'Go', ext: '.go', icon: '🐹', pistonId: 'go', version: '1.22', template: '// V-Connect Code Arena — Go\npackage main\nimport "fmt"\nfunc main() {\n    var n int\n    fmt.Scan(&n)\n    fmt.Println(n)\n}\n' },
 ];
 
 // ── Complexity analysis heuristics ─────────────────────────────────────
@@ -116,8 +117,14 @@ interface VSCodeIDEProps {
 export default function VSCodeIDE({ problem, onSubmitCode, submitResult, isStudent, submitting }: VSCodeIDEProps) {
   const [language, setLanguage] = useState(LANGUAGES[0]);
   const [code, setCode] = useState(LANGUAGES[0].template);
-  const [input, setInput] = useState('5\n');
+  const [input, setInput] = useState(problem?.sampleInput || '5\n');
   const [output, setOutput] = useState('');
+
+  useEffect(() => {
+    if (problem?.sampleInput != null && problem.sampleInput !== '') {
+      setInput(problem.sampleInput);
+    }
+  }, [problem?.id, problem?.sampleInput]);
   const [isRunning, setIsRunning] = useState(false);
   const [runTime, setRunTime] = useState<number | null>(null);
   const [editorTheme, setEditorTheme] = useState<'vs-dark' | 'light'>('vs-dark');
@@ -220,20 +227,12 @@ export default function VSCodeIDE({ problem, onSubmitCode, submitResult, isStude
     const startTime = Date.now();
 
     try {
-      const response = await fetch('https://emkc.org/api/v2/piston/execute', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          language: language.pistonId,
-          version: language.version,
-          files: [{ name: `solution${language.ext}`, content: code }],
-          stdin: input,
-          run_timeout: 10000,
-        }),
+      const data = await api.post<any>('/code-arena/run', {
+        language: language.id,
+        code,
+        stdin: input,
       });
-
-      const data = await response.json();
-      const elapsed = Date.now() - startTime;
+      const elapsed = data.executionTime ?? (Date.now() - startTime);
       setRunTime(elapsed);
 
       // ── Compilation error (C++, Java, Rust, Go, C)

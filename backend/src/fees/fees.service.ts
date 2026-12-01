@@ -962,6 +962,8 @@ export class FeesService {
         department: true,
         section: true,
         regulation: true,
+        feeDues: { orderBy: { updatedAt: 'desc' }, take: 1 },
+        feePayments: { where: { status: 'SUCCESS' } },
         busPass: {
           include: {
             busRoute: { include: { stops: true } },
@@ -973,6 +975,64 @@ export class FeesService {
     });
 
     if (!student) throw new NotFoundException('Student not found');
+
+    const usesBus = Boolean((student as any).usesBus);
+    const busFee = Number((student as any).busFee) || 0;
+    const latestDues: any = (student as any).feeDues?.[0] || null;
+    const busFeePayments = ((student as any).feePayments || []).filter(
+      (p: any) =>
+        p.feeType === 'TRANSPORT' ||
+        p.feeType === 'BUS' ||
+        String(p.remarks || '').toLowerCase().includes('bus'),
+    );
+    const totalPaid = ((student as any).feePayments || []).reduce(
+      (sum: number, p: any) => sum + Number(p.amountPaid || 0),
+      0,
+    );
+    const busSpecificPaid = busFeePayments.reduce(
+      (sum: number, p: any) => sum + Number(p.amountPaid || 0),
+      0,
+    );
+
+    const isBusCleared =
+      usesBus &&
+      (latestDues?.busPassStatus === 'ACTIVE' ||
+        (latestDues && Number(latestDues.balanceDue) <= 0) ||
+        (busFee > 0 && busSpecificPaid >= busFee) ||
+        (busFee === 0 && totalPaid > 0));
+
+    let activePass = student.busPass && student.busPass.status === 'ACTIVE' ? student.busPass : null;
+
+    // Auto-issue Digital Bus Pass if student uses bus, bus fee is cleared, and no ACTIVE pass exists yet
+    if (usesBus && isBusCleared && !activePass) {
+      try {
+        await this.activateBusPass(
+          student.id,
+          busFeePayments[0]?.id || (student as any).feePayments?.[0]?.id || 'MANUAL-CLEARANCE',
+          latestDues?.academicYear || '2026-2027',
+        );
+        activePass = await this.prisma.busPass.findUnique({
+          where: { studentId: student.id },
+          include: {
+            busRoute: { include: { stops: true } },
+            busStop: true,
+            payment: true,
+          },
+        });
+      } catch { /* fallback cleanly below */ }
+    }
+
+    // Strict eligibility gate: never expose an active bus pass if student does not use bus or has uncleared bus fee
+    if (!usesBus || !isBusCleared) {
+      activePass = null;
+    }
+
+    const pendingBusAmount = !usesBus
+      ? 0
+      : isBusCleared
+        ? 0
+        : Math.max(0, busFee - busSpecificPaid);
+
     return {
       student: {
         id: student.id,
@@ -983,10 +1043,13 @@ export class FeesService {
         section: student.section.name,
         photoUrl: student.photoUrl,
         phone: student.studentPhone || student.user.phone,
-        usesBus: (student as any).usesBus || false,
-        busFee: (student as any).busFee || 0,
+        usesBus,
+        busFee,
       },
-      busPass: student.busPass,
+      eligible: Boolean(usesBus && isBusCleared),
+      reason: !usesBus ? 'NOT_ENROLLED' : isBusCleared ? 'ELIGIBLE' : 'FEE_PENDING',
+      pendingBusAmount,
+      busPass: activePass,
     };
   }
 

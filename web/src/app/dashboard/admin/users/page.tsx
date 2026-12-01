@@ -36,8 +36,11 @@ export default function UsersPage() {
     const [bulkDeptId, setBulkDeptId] = useState('');
     const [bulkSectionId, setBulkSectionId] = useState('');
     const [bulkRegId, setBulkRegId] = useState('');
-    const [bulkBatchStart, setBulkBatchStart] = useState('2022');
-    const [bulkBatchEnd, setBulkBatchEnd] = useState('2026');
+    const [bulkBatchStart, setBulkBatchStart] = useState('2024');
+    const [bulkBatchEnd, setBulkBatchEnd] = useState('2028');
+    const [bulkYear, setBulkYear] = useState('1');
+    const [bulkSemester, setBulkSemester] = useState('1');
+    const [bulkDefaultQuota, setBulkDefaultQuota] = useState('CONVENER');
     // Faculty bulk upload states
     const [facultyBulkData, setFacultyBulkData] = useState<any[]>([]);
     const [facultyBulkDeptId, setFacultyBulkDeptId] = useState('');
@@ -239,7 +242,18 @@ export default function UsersPage() {
         const nameCol = findCol(['name', 'studentname', 'fullname']);
         const emailCol = findCol(['email', 'emailid', 'emailaddress']);
         const rollCol = findCol(['roll', 'rollno', 'rollnumber', 'htno', 'hallticket']);
-        const phoneCol = findCol(['phone', 'mobile', 'contact']);
+        const phoneCol = findCol(['phone', 'mobile', 'contact', 'studentphone']);
+        const fatherCol = findCol(['father', 'fathername', 'parent']);
+        const motherCol = findCol(['mother', 'mothername']);
+        const genderCol = findCol(['gender', 'sex']);
+        const quotaCol = findCol(['quota', 'admissionquota', 'convener', 'conveyor', 'donation', 'seat']);
+        const busCol = findCol(['usesbus', 'busrequired', 'bus', 'transport']);
+        const busRouteCol = findCol(['busroute', 'routenumber', 'routeno', 'route']);
+        const busStopCol = findCol(['busstop', 'stopname', 'boarding', 'stop']);
+        const busFeeCol = findCol(['busfee', 'transportfee', 'pickupfee']);
+        const yearCol = findCol(['year', 'currentyear', 'studyyear']);
+        const semCol = findCol(['semester', 'sem', 'currentsemester']);
+        const admissionTypeCol = findCol(['admissiontype', 'entry', 'lateral']);
 
         if (!nameCol || !emailCol || !rollCol) {
             setError(`Could not find required columns. Found: ${headerKeys.join(', ')}. Need: Name, Email, RollNo`);
@@ -253,11 +267,85 @@ export default function UsersPage() {
             const rollNo = String(row[rollCol] || '').trim();
             const phone = phoneCol ? String(row[phoneCol] || '').trim() : undefined;
             if (!name || !email || !rollNo) continue;
-            parsed.push({ name, email, rollNo, phone: phone || undefined });
+
+            const rawQuota = quotaCol ? String(row[quotaCol] || '').trim().toUpperCase() : bulkDefaultQuota;
+            const admissionQuota = rawQuota.includes('DONAT') || rawQuota.includes('MGMT') || rawQuota.includes('MANAGE') || rawQuota.includes('NRI')
+                ? 'MANAGEMENT'
+                : 'CONVENER';
+
+            const rawBus = busCol ? String(row[busCol] || '').trim().toLowerCase() : '';
+            const busRouteNumber = busRouteCol ? String(row[busRouteCol] || '').trim() : undefined;
+            const busStopName = busStopCol ? String(row[busStopCol] || '').trim() : undefined;
+            const parsedBusFee = busFeeCol && row[busFeeCol] !== '' ? Number(row[busFeeCol]) || 0 : undefined;
+            const usesBus = ['yes', 'true', '1', 'y', 'bus'].includes(rawBus) || Boolean(busRouteNumber || (parsedBusFee && parsedBusFee > 0));
+
+            const rowSem = semCol && row[semCol] ? Math.min(8, Math.max(1, Number(row[semCol]) || +bulkSemester)) : +bulkSemester;
+            const rowYear = yearCol && row[yearCol] ? Math.min(4, Math.max(1, Number(row[yearCol]) || +bulkYear)) : Math.ceil(rowSem / 2);
+
+            parsed.push({
+                name,
+                email,
+                rollNo,
+                phone: phone || undefined,
+                studentPhone: phone || undefined,
+                fatherName: fatherCol ? String(row[fatherCol] || '').trim() || undefined : undefined,
+                motherName: motherCol ? String(row[motherCol] || '').trim() || undefined : undefined,
+                gender: genderCol ? String(row[genderCol] || '').trim() || undefined : undefined,
+                admissionType: admissionTypeCol ? String(row[admissionTypeCol] || '').trim().toUpperCase() || 'REGULAR' : 'REGULAR',
+                admissionQuota,
+                usesBus,
+                busRouteNumber: busRouteNumber || undefined,
+                busStopName: busStopName || undefined,
+                busFee: usesBus ? (parsedBusFee ?? 18000) : 0,
+                currentYear: rowYear,
+                currentSemester: rowSem,
+            });
         }
 
         setBulkData(parsed);
         setError('');
+    };
+
+    const downloadStudentTemplate = () => {
+        const ws = XLSX.utils.json_to_sheet([
+            {
+                RollNo: '24891A0501',
+                Name: 'Aarav Sharma',
+                Email: 'aarav.sharma@vignan.edu',
+                Phone: '9876543210',
+                FatherName: 'Rajesh Sharma',
+                MotherName: 'Kavitha Sharma',
+                Gender: 'Male',
+                AdmissionType: 'REGULAR',
+                Quota: 'CONVENER',
+                UsesBus: 'YES',
+                BusRouteNumber: 'R-01',
+                BusStopName: 'LB Nagar',
+                BusFee: 18000,
+                Year: bulkYear,
+                Semester: bulkSemester,
+            },
+            {
+                RollNo: '24891A0502',
+                Name: 'Sneha Reddy',
+                Email: 'sneha.reddy@vignan.edu',
+                Phone: '9876543211',
+                FatherName: 'Srinivas Reddy',
+                MotherName: 'Padma Reddy',
+                Gender: 'Female',
+                AdmissionType: 'REGULAR',
+                Quota: 'DONATION',
+                UsesBus: 'NO',
+                BusRouteNumber: '',
+                BusStopName: '',
+                BusFee: 0,
+                Year: bulkYear,
+                Semester: bulkSemester,
+            },
+        ]);
+        const wb = XLSX.utils.book_new();
+        XLSX.utils.book_append_sheet(wb, ws, 'Students');
+        XLSX.writeFile(wb, 'VConnect_Students_Import_Template.xlsx');
     };
 
     const handleBulkSubmit = async () => {
@@ -278,6 +366,8 @@ export default function UsersPage() {
                 regulationId: bulkRegId,
                 batchStartYear: +bulkBatchStart,
                 batchEndYear: +bulkBatchEnd,
+                currentYear: s.currentYear || +bulkYear,
+                currentSemester: s.currentSemester || +bulkSemester,
             }));
 
             const result = await api.post('/users/students/bulk', { students });
@@ -438,14 +528,18 @@ export default function UsersPage() {
                         <CardContent className="space-y-4">
                             {error && <div className="text-red-500 text-sm bg-red-50 dark:bg-red-950/30 p-3 rounded-xl">{error}</div>}
 
-                            <div className="bg-blue-50 dark:bg-blue-950/20 p-4 rounded-xl text-sm">
-                                <p className="font-semibold text-blue-700 dark:text-blue-400 mb-2">Excel / CSV Upload:</p>
-                                <p className="text-[hsl(var(--muted-foreground))]">Upload <strong>.xlsx, .xls, or .csv</strong> file with columns: <strong>Name, Email, RollNo</strong> (and optionally <strong>Phone</strong>)</p>
-                                <p className="text-[hsl(var(--muted-foreground))] mt-1">Password auto-generated as: <strong>{'student@{rollNo}'}</strong></p>
-                                <p className="text-[hsl(var(--muted-foreground))] mt-1 text-xs">Column names are auto-detected - headers like Student Name, Email ID, Roll Number, Hall Ticket No all work.</p>
+                            <div className="bg-blue-50 dark:bg-blue-950/20 p-4 rounded-xl text-sm flex flex-wrap items-center justify-between gap-3">
+                                <div>
+                                    <p className="font-semibold text-blue-700 dark:text-blue-400 mb-1">Complete Academic + Fee + Bus Excel/CSV Import:</p>
+                                    <p className="text-[hsl(var(--muted-foreground))]">Columns: <strong>RollNo, Name, Email</strong> + optional <strong>Phone, FatherName, MotherName, Gender, Quota (Convener/Donation), UsesBus (YES/NO), BusRouteNumber, BusStopName, BusFee, Year, Semester</strong></p>
+                                    <p className="text-[hsl(var(--muted-foreground))] mt-1 text-xs">Password auto-generated as <strong>{'student@{rollNo}'}</strong> and fee/quota/bus ledgers sync automatically.</p>
+                                </div>
+                                <Button type="button" size="sm" variant="outline" onClick={downloadStudentTemplate} className="shrink-0">
+                                    <FileSpreadsheet className="w-4 h-4 mr-1.5" /> Download Excel Template
+                                </Button>
                             </div>
 
-                            <div className="grid sm:grid-cols-3 gap-4">
+                            <div className="grid sm:grid-cols-3 lg:grid-cols-4 gap-4">
                                 <div className="space-y-1">
                                     <Label>Department</Label>
                                     <select value={bulkDeptId} onChange={e => setBulkDeptId(e.target.value)} required className="flex h-10 w-full rounded-xl border border-[hsl(var(--input))] bg-transparent px-4 py-2 text-sm">
@@ -468,12 +562,31 @@ export default function UsersPage() {
                                     </select>
                                 </div>
                                 <div className="space-y-1">
+                                    <Label>Default Admission Quota</Label>
+                                    <select value={bulkDefaultQuota} onChange={e => setBulkDefaultQuota(e.target.value)} className="flex h-10 w-full rounded-xl border border-[hsl(var(--input))] bg-transparent px-4 py-2 text-sm">
+                                        <option value="CONVENER">Convener (Govt)</option>
+                                        <option value="MANAGEMENT">Donation / Management</option>
+                                    </select>
+                                </div>
+                                <div className="space-y-1">
                                     <Label>Batch Start Year</Label>
                                     <Input type="number" value={bulkBatchStart} onChange={e => setBulkBatchStart(e.target.value)} />
                                 </div>
                                 <div className="space-y-1">
                                     <Label>Batch End Year</Label>
                                     <Input type="number" value={bulkBatchEnd} onChange={e => setBulkBatchEnd(e.target.value)} />
+                                </div>
+                                <div className="space-y-1">
+                                    <Label>Default Year (1-4)</Label>
+                                    <select value={bulkYear} onChange={e => setBulkYear(e.target.value)} className="flex h-10 w-full rounded-xl border border-[hsl(var(--input))] bg-transparent px-4 py-2 text-sm">
+                                        {[1, 2, 3, 4].map(y => <option key={y} value={String(y)}>Year {y}</option>)}
+                                    </select>
+                                </div>
+                                <div className="space-y-1">
+                                    <Label>Default Semester (1-8)</Label>
+                                    <select value={bulkSemester} onChange={e => setBulkSemester(e.target.value)} className="flex h-10 w-full rounded-xl border border-[hsl(var(--input))] bg-transparent px-4 py-2 text-sm">
+                                        {[1, 2, 3, 4, 5, 6, 7, 8].map(s => <option key={s} value={String(s)}>Sem {s}</option>)}
+                                    </select>
                                 </div>
                             </div>
 
@@ -496,17 +609,19 @@ export default function UsersPage() {
                             {bulkData.length > 0 && (
                                 <div className="max-h-48 overflow-y-auto border rounded-xl">
                                     <table className="w-full text-xs">
-                                        <thead><tr className="bg-[hsl(var(--muted))]"><th className="p-2 text-left">Name</th><th className="p-2 text-left">Email</th><th className="p-2 text-left">Roll No</th><th className="p-2 text-left">Password</th></tr></thead>
+                                        <thead><tr className="bg-[hsl(var(--muted))]"><th className="p-2 text-left">Name</th><th className="p-2 text-left">Email</th><th className="p-2 text-left">Roll No</th><th className="p-2 text-left">Quota</th><th className="p-2 text-left">Bus</th><th className="p-2 text-left">Yr/Sem</th></tr></thead>
                                         <tbody>
                                             {bulkData.slice(0, 20).map((s, i) => (
                                                 <tr key={i} className="border-t border-[hsl(var(--border)/0.3)]">
                                                     <td className="p-2">{s.name}</td>
                                                     <td className="p-2">{s.email}</td>
                                                     <td className="p-2">{s.rollNo}</td>
-                                                    <td className="p-2 text-[hsl(var(--muted-foreground))]">student@{s.rollNo}</td>
+                                                    <td className="p-2">{s.admissionQuota}</td>
+                                                    <td className="p-2">{s.usesBus ? `Yes (₹${s.busFee || 18000})` : 'No'}</td>
+                                                    <td className="p-2">Y{s.currentYear}/S{s.currentSemester}</td>
                                                 </tr>
                                             ))}
-                                            {bulkData.length > 20 && <tr><td colSpan={4} className="p-2 text-center text-[hsl(var(--muted-foreground))]">... and {bulkData.length - 20} more</td></tr>}
+                                            {bulkData.length > 20 && <tr><td colSpan={6} className="p-2 text-center text-[hsl(var(--muted-foreground))]">... and {bulkData.length - 20} more</td></tr>}
                                         </tbody>
                                     </table>
                                 </div>
@@ -799,6 +914,26 @@ export default function UsersPage() {
                                                 {[1, 2, 3, 4, 5, 6, 7, 8].map(s => <option key={s} value={s}>Semester {s}</option>)}
                                             </select>
                                         </div>
+                                        <div className="space-y-1">
+                                            <Label>Admission Quota (Fee)</Label>
+                                            <select value={form.admissionQuota || 'CONVENER'} onChange={e => setForm({ ...form, admissionQuota: e.target.value })} className="flex h-10 w-full rounded-xl border border-[hsl(var(--input))] bg-transparent px-4 py-2 text-sm">
+                                                <option value="CONVENER">Convener (Govt Reimbursement)</option>
+                                                <option value="MANAGEMENT">Donation / Management</option>
+                                            </select>
+                                        </div>
+                                        <div className="space-y-1">
+                                            <Label>College Bus Transport</Label>
+                                            <select value={form.usesBus ? 'true' : 'false'} onChange={e => setForm({ ...form, usesBus: e.target.value === 'true', busFee: e.target.value === 'true' ? (form.busFee || 18000) : 0 })} className="flex h-10 w-full rounded-xl border border-[hsl(var(--input))] bg-transparent px-4 py-2 text-sm">
+                                                <option value="false">No (Own / Hostel)</option>
+                                                <option value="true">Yes (College Bus)</option>
+                                            </select>
+                                        </div>
+                                        {form.usesBus && (
+                                            <div className="space-y-1">
+                                                <Label>Annual Bus Fee (₹)</Label>
+                                                <Input type="number" value={form.busFee ?? 18000} onChange={e => setForm({ ...form, busFee: +e.target.value })} />
+                                            </div>
+                                        )}
                                     </div>
                                 </div>
 

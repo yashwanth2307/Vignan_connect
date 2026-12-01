@@ -26,7 +26,7 @@ export class CodeArenaController {
 
   // ── Problems ──
   @Post('problems')
-  @Roles(UserRole.FACULTY, UserRole.HOD)
+  @Roles(UserRole.FACULTY, UserRole.HOD, UserRole.ADMIN)
   @ApiOperation({ summary: 'Create a coding problem' })
   createProblem(@Body() dto: any, @Req() req: any) {
     return this.service.createProblem(dto, req.user.sub);
@@ -62,6 +62,12 @@ export class CodeArenaController {
   }
 
   // ── Submissions ──
+  @Post('run')
+  @ApiOperation({ summary: 'Run code interactively in sandboxed compiler (C, Java, Python, C++, JS)' })
+  runCode(@Body() dto: { language: string; code: string; stdin?: string }) {
+    return this.service.runCode(dto);
+  }
+
   @Post('problems/:problemId/submit')
   @Roles(UserRole.STUDENT)
   @ApiOperation({ summary: 'Submit code for a problem' })
