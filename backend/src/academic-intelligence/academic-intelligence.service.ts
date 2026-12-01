@@ -142,15 +142,23 @@ export class AcademicIntelligenceService {
 
   // ── Mentor Alert Creation & Resolution ──
   async createMentorAlert(studentId: string, mentorId: string, alertType: string, message: string) {
-    return this.prisma.mentorAlert.create({
+    const student = await this.prisma.student.findUnique({
+      where: { id: studentId },
+      select: { id: true, userId: true },
+    });
+    if (!student) throw new NotFoundException('Student not found');
+
+    const alertRecord = await this.prisma.mentorAlert.create({
       data: {
         studentId,
         mentorId,
-        alertType,
-        message,
+        alertType: alertType || 'COMPREHENSIVE_RISK',
+        message: message?.trim() || 'Mentor intervention required.',
         status: 'OPEN',
       },
     });
+
+    return alertRecord;
   }
 
   async getMyAlerts(userId: string) {

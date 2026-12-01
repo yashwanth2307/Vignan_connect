@@ -99,12 +99,25 @@ export class AttendanceService {
         'You are not assigned to this course offering',
       );
 
-    // Check for existing active session
+    // Handle any existing active session cleanly so faculty can take attendance anytime
     const existingActive = await this.prisma.attendanceSession.findFirst({
       where: { courseOfferingId, status: 'ACTIVE' },
+      include: { _count: { select: { records: true } } },
     });
-    if (existingActive)
-      throw new BadRequestException('An active session already exists');
+    if (existingActive) {
+      if (existingActive._count.records === 0) {
+        // Attendance was never submitted — discard the abandoned empty session
+        await this.prisma.attendanceSession.delete({
+          where: { id: existingActive.id },
+        });
+      } else {
+        // Earlier session had records marked — auto-close it before opening a new one
+        await this.prisma.attendanceSession.update({
+          where: { id: existingActive.id },
+          data: { status: 'CLOSED' },
+        });
+      }
+    }
 
     const now = new Date();
 

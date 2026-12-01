@@ -372,6 +372,18 @@ export class PrismaService
       `ALTER TABLE "hall_tickets" ADD COLUMN IF NOT EXISTS "qrCodeData" TEXT;`,
       `ALTER TABLE "hall_tickets" ADD COLUMN IF NOT EXISTS "status" TEXT NOT NULL DEFAULT 'PUBLISHED';`,
       `ALTER TABLE "hall_tickets" ADD COLUMN IF NOT EXISTS "updatedAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP;`,
+      `CREATE TABLE IF NOT EXISTS "mentor_alerts" (
+        "id" TEXT NOT NULL,
+        "studentId" TEXT NOT NULL,
+        "mentorId" TEXT NOT NULL,
+        "alertType" TEXT NOT NULL,
+        "message" TEXT NOT NULL,
+        "status" TEXT NOT NULL DEFAULT 'OPEN',
+        "resolvedNotes" TEXT,
+        "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        "resolvedAt" TIMESTAMP(3),
+        CONSTRAINT "mentor_alerts_pkey" PRIMARY KEY ("id")
+      );`,
     ];
 
     for (const sql of ddlStatements) {

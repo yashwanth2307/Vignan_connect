@@ -34,8 +34,9 @@ export default function FacultyStudentTalentDiscoveryPage() {
     const [view, setView] = useState<'browse' | 'shortlists'>('browse');
     const [shortlists, setShortlists] = useState<any[]>([]);
 
-    // Shortlist Modal
+    // Shortlist Modal & Full Profile Modal
     const [selectedStudent, setSelectedStudent] = useState<any>(null);
+    const [profileStudent, setProfileStudent] = useState<any>(null);
     const [shortlistPurpose, setShortlistPurpose] = useState('HACKATHON_TEAM');
     const [shortlistNotes, setShortlistNotes] = useState('');
     const [shortlisting, setShortlisting] = useState(false);
@@ -366,13 +367,23 @@ export default function FacultyStudentTalentDiscoveryPage() {
                                                     )}
                                                 </div>
 
-                                                <Button
-                                                    size="sm"
-                                                    onClick={() => setSelectedStudent(s)}
-                                                    className="bg-blue-600 hover:bg-blue-700 text-white text-xs h-8 px-3 font-medium"
-                                                >
-                                                    <BookmarkPlus className="w-3.5 h-3.5 mr-1" /> Shortlist
-                                                </Button>
+                                                <div className="flex items-center gap-2">
+                                                    <Button
+                                                        size="sm"
+                                                        variant="outline"
+                                                        onClick={() => setProfileStudent(s)}
+                                                        className="text-xs h-8 px-2.5 font-medium"
+                                                    >
+                                                        <ExternalLink className="w-3.5 h-3.5 mr-1" /> Profile
+                                                    </Button>
+                                                    <Button
+                                                        size="sm"
+                                                        onClick={() => setSelectedStudent(s)}
+                                                        className="bg-blue-600 hover:bg-blue-700 text-white text-xs h-8 px-3 font-medium"
+                                                    >
+                                                        <BookmarkPlus className="w-3.5 h-3.5 mr-1" /> Shortlist
+                                                    </Button>
+                                                </div>
                                             </div>
                                         </CardContent>
                                     </Card>
@@ -486,6 +497,140 @@ export default function FacultyStudentTalentDiscoveryPage() {
                                     {shortlisting ? <Loader2 className="w-3.5 h-3.5 animate-spin mr-1" /> : null}
                                     Confirm Nomination
                                 </Button>
+                            </div>
+                        </div>
+                    )}
+                </DialogContent>
+            </Dialog>
+
+            {/* MODAL: Full Student Professional Profile */}
+            <Dialog open={!!profileStudent} onOpenChange={(open: boolean) => !open && setProfileStudent(null)}>
+                <DialogContent className="max-w-2xl max-h-[85vh] overflow-y-auto">
+                    <DialogHeader>
+                        <DialogTitle className="text-lg flex items-center gap-2">
+                            <Users className="w-5 h-5 text-blue-600" />
+                            Student Professional Profile
+                        </DialogTitle>
+                    </DialogHeader>
+                    {profileStudent && (
+                        <div className="space-y-5 text-xs">
+                            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-4 rounded-xl bg-gray-50 dark:bg-gray-900 border border-gray-100 dark:border-gray-800">
+                                <div className="flex items-center gap-3">
+                                    {profileStudent.photoUrl ? (
+                                        <img src={profileStudent.photoUrl} alt={profileStudent.name} className="w-14 h-14 rounded-full object-cover border" />
+                                    ) : (
+                                        <div className="w-14 h-14 rounded-full bg-blue-600/10 text-blue-600 flex items-center justify-center font-bold text-lg">
+                                            {profileStudent.name?.[0] || 'S'}
+                                        </div>
+                                    )}
+                                    <div>
+                                        <h3 className="text-base font-bold text-gray-900 dark:text-gray-100">{profileStudent.name}</h3>
+                                        <p className="text-[hsl(var(--muted-foreground))]">
+                                            <span className="font-mono font-bold">{profileStudent.rollNo}</span> • {profileStudent.department} • Sec {profileStudent.section} • Sem {profileStudent.semester}
+                                        </p>
+                                        <p className="text-[11px] text-gray-500 mt-0.5">{profileStudent.email} {profileStudent.phone ? `• ${profileStudent.phone}` : ''}</p>
+                                    </div>
+                                </div>
+                                <div className="flex items-center gap-2 flex-wrap">
+                                    {profileStudent.githubUrl && (
+                                        <a href={profileStudent.githubUrl} target="_blank" rel="noopener noreferrer" className="px-2.5 py-1 rounded-lg border flex items-center gap-1 hover:bg-gray-100 dark:hover:bg-gray-800">
+                                            <Github className="w-3.5 h-3.5" /> GitHub
+                                        </a>
+                                    )}
+                                    {profileStudent.linkedinUrl && (
+                                        <a href={profileStudent.linkedinUrl} target="_blank" rel="noopener noreferrer" className="px-2.5 py-1 rounded-lg border text-blue-600 flex items-center gap-1 hover:bg-blue-50 dark:hover:bg-blue-950">
+                                            <Linkedin className="w-3.5 h-3.5" /> LinkedIn
+                                        </a>
+                                    )}
+                                    {profileStudent.portfolioUrl && (
+                                        <a href={profileStudent.portfolioUrl} target="_blank" rel="noopener noreferrer" className="px-2.5 py-1 rounded-lg border flex items-center gap-1 hover:bg-gray-100 dark:hover:bg-gray-800">
+                                            <ExternalLink className="w-3.5 h-3.5" /> Portfolio
+                                        </a>
+                                    )}
+                                </div>
+                            </div>
+
+                            {profileStudent.headline && (
+                                <div>
+                                    <h4 className="font-semibold uppercase text-[10px] text-[hsl(var(--muted-foreground))] mb-1">Summary / Bio</h4>
+                                    <p className="text-xs text-gray-700 dark:text-gray-300 leading-relaxed">{profileStudent.headline}</p>
+                                </div>
+                            )}
+
+                            <div>
+                                <h4 className="font-semibold uppercase text-[10px] text-[hsl(var(--muted-foreground))] mb-1.5">Technical Skills ({profileStudent.skills?.length || 0})</h4>
+                                <div className="flex flex-wrap gap-1.5">
+                                    {(profileStudent.skills || []).length > 0 ? (
+                                        profileStudent.skills.map((sk: string, i: number) => (
+                                            <Badge key={i} variant="outline" className="text-[11px] bg-blue-50/50 dark:bg-blue-950/30 text-blue-700 dark:text-blue-300">
+                                                {sk}
+                                            </Badge>
+                                        ))
+                                    ) : (
+                                        <span className="text-gray-400 italic">No skills listed yet.</span>
+                                    )}
+                                </div>
+                            </div>
+
+                            <div>
+                                <h4 className="font-semibold uppercase text-[10px] text-[hsl(var(--muted-foreground))] mb-2">Projects ({profileStudent.projects?.length || 0})</h4>
+                                {(profileStudent.projects || []).length === 0 ? (
+                                    <p className="text-gray-400 italic">No projects added yet.</p>
+                                ) : (
+                                    <div className="space-y-2">
+                                        {profileStudent.projects.map((p: any) => (
+                                            <div key={p.id} className="p-3 rounded-xl border border-gray-100 dark:border-gray-800 space-y-1">
+                                                <div className="flex items-center justify-between gap-2">
+                                                    <span className="font-bold text-gray-900 dark:text-gray-100">{p.title}</span>
+                                                    <div className="flex gap-2">
+                                                        {p.githubUrl && <a href={p.githubUrl} target="_blank" rel="noopener noreferrer" className="text-blue-600 hover:underline">Code</a>}
+                                                        {p.liveUrl && <a href={p.liveUrl} target="_blank" rel="noopener noreferrer" className="text-emerald-600 hover:underline">Live</a>}
+                                                    </div>
+                                                </div>
+                                                {p.description && <p className="text-gray-600 dark:text-gray-400">{p.description}</p>}
+                                            </div>
+                                        ))}
+                                    </div>
+                                )}
+                            </div>
+
+                            <div className="grid sm:grid-cols-2 gap-4">
+                                <div>
+                                    <h4 className="font-semibold uppercase text-[10px] text-[hsl(var(--muted-foreground))] mb-2">Certifications ({profileStudent.certifications?.length || 0})</h4>
+                                    {(profileStudent.certifications || []).length === 0 ? (
+                                        <p className="text-gray-400 italic">None added.</p>
+                                    ) : (
+                                        <ul className="space-y-1.5">
+                                            {profileStudent.certifications.map((c: any) => (
+                                                <li key={c.id} className="p-2 rounded-lg bg-gray-50 dark:bg-gray-900/60">
+                                                    <span className="font-semibold block">{c.title}</span>
+                                                    <span className="text-[11px] text-gray-500">{c.issuingOrg}</span>
+                                                </li>
+                                            ))}
+                                        </ul>
+                                    )}
+                                </div>
+                                <div>
+                                    <h4 className="font-semibold uppercase text-[10px] text-[hsl(var(--muted-foreground))] mb-2">Experiences &amp; Honors</h4>
+                                    {(profileStudent.experiences || []).length === 0 && (profileStudent.achievements || []).length === 0 ? (
+                                        <p className="text-gray-400 italic">None added.</p>
+                                    ) : (
+                                        <ul className="space-y-1.5">
+                                            {(profileStudent.experiences || []).map((ex: any) => (
+                                                <li key={ex.id} className="p-2 rounded-lg bg-gray-50 dark:bg-gray-900/60">
+                                                    <span className="font-semibold block">{ex.role} @ {ex.company}</span>
+                                                    <span className="text-[11px] text-gray-500">{ex.type}</span>
+                                                </li>
+                                            ))}
+                                            {(profileStudent.achievements || []).map((a: any) => (
+                                                <li key={a.id} className="p-2 rounded-lg bg-amber-50/50 dark:bg-amber-950/20">
+                                                    <span className="font-semibold block">{a.title}</span>
+                                                    <span className="text-[11px] text-gray-500">{a.eventName} {a.positionOrRank ? `• ${a.positionOrRank}` : ''}</span>
+                                                </li>
+                                            ))}
+                                        </ul>
+                                    )}
+                                </div>
                             </div>
                         </div>
                     )}

@@ -56,6 +56,9 @@ export default function LmsDashboard() {
   const [selectedAnswers, setSelectedAnswers] = useState<Record<string, string>>({});
   const [quizResult, setQuizResult] = useState<any | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [showAddCourse, setShowAddCourse] = useState(false);
+  const [courseOptions, setCourseOptions] = useState<{ subjects: any[]; sections: any[] }>({ subjects: [], sections: [] });
+  const [newCourseForm, setNewCourseForm] = useState({ subjectId: '', sectionId: '' });
 
   useEffect(() => {
     loadCourses();
@@ -199,6 +202,40 @@ export default function LmsDashboard() {
     }
   };
 
+  const openAddCourseModal = async () => {
+    setShowAddCourse(true);
+    if (courseOptions.subjects.length === 0) {
+      try {
+        const opts = await api.get<{ subjects: any[]; sections: any[] }>('/lms/options');
+        setCourseOptions(opts || { subjects: [], sections: [] });
+        setNewCourseForm({
+          subjectId: opts?.subjects?.[0]?.id || '',
+          sectionId: opts?.sections?.[0]?.id || '',
+        });
+      } catch (err) {
+        console.error(err);
+      }
+    }
+  };
+
+  const handleCreateCourse = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newCourseForm.subjectId || !newCourseForm.sectionId) return;
+    try {
+      setIsSubmitting(true);
+      const created = await api.post<any>('/lms/courses', newCourseForm);
+      setShowAddCourse(false);
+      await loadCourses();
+      if (created?.id) {
+        loadCourseDetails(created.id);
+      }
+    } catch (err: any) {
+      alert(err?.message || 'Failed to add LMS course');
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
   const isFaculty = user?.role === 'FACULTY' || user?.role === 'HOD';
 
   if (user?.role === 'ADMIN') {
@@ -237,20 +274,31 @@ export default function LmsDashboard() {
           </p>
         </div>
 
-        {isFaculty && selectedCourse && (
+        {isFaculty && (
           <div className="flex items-center gap-2 flex-wrap">
             <Button
-              onClick={() => setShowUploadMaterial(true)}
-              className="bg-blue-600 hover:bg-blue-700 text-white flex items-center gap-2 shadow-xs"
+              variant="outline"
+              onClick={openAddCourseModal}
+              className="flex items-center gap-2"
             >
-              <Upload className="w-4 h-4" /> Upload Material
+              <Plus className="w-4 h-4" /> Add Course
             </Button>
-            <Button
-              onClick={() => setShowCreateQuiz(true)}
-              className="bg-indigo-600 hover:bg-indigo-700 text-white flex items-center gap-2 shadow-xs"
-            >
-              <Plus className="w-4 h-4" /> Create Auto-Quiz
-            </Button>
+            {selectedCourse && (
+              <>
+                <Button
+                  onClick={() => setShowUploadMaterial(true)}
+                  className="bg-blue-600 hover:bg-blue-700 text-white flex items-center gap-2 shadow-xs"
+                >
+                  <Upload className="w-4 h-4" /> Upload Material
+                </Button>
+                <Button
+                  onClick={() => setShowCreateQuiz(true)}
+                  className="bg-indigo-600 hover:bg-indigo-700 text-white flex items-center gap-2 shadow-xs"
+                >
+                  <Plus className="w-4 h-4" /> Create Auto-Quiz
+                </Button>
+              </>
+            )}
           </div>
         )}
       </div>
@@ -932,6 +980,62 @@ export default function LmsDashboard() {
                 )}
               </div>
             )}
+          </div>
+        </div>
+      )}
+
+      {/* Modal: Faculty Add LMS Course */}
+      {showAddCourse && (
+        <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white dark:bg-gray-800 rounded-2xl max-w-md w-full p-6 shadow-xl border border-gray-100 dark:border-gray-700 space-y-4">
+            <h3 className="text-lg font-bold text-gray-900 dark:text-white flex items-center gap-2">
+              <BookOpen className="w-5 h-5 text-blue-600" /> Add Course to Your LMS
+            </h3>
+            <p className="text-xs text-gray-500">
+              Select a department subject and section to initialize an LMS course for uploading materials and auto-evaluated quizzes.
+            </p>
+            <form onSubmit={handleCreateCourse} className="space-y-4">
+              <div>
+                <Label className="text-xs font-semibold">Subject *</Label>
+                <select
+                  required
+                  value={newCourseForm.subjectId}
+                  onChange={(e) => setNewCourseForm({ ...newCourseForm, subjectId: e.target.value })}
+                  className="w-full mt-1 h-10 rounded-lg border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-900 px-3 text-sm"
+                >
+                  <option value="">Select Subject</option>
+                  {courseOptions.subjects.map((sub: any) => (
+                    <option key={sub.id} value={sub.id}>
+                      {sub.code} — {sub.title} (Sem {sub.semesterNumber})
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <Label className="text-xs font-semibold">Section *</Label>
+                <select
+                  required
+                  value={newCourseForm.sectionId}
+                  onChange={(e) => setNewCourseForm({ ...newCourseForm, sectionId: e.target.value })}
+                  className="w-full mt-1 h-10 rounded-lg border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-900 px-3 text-sm"
+                >
+                  <option value="">Select Section</option>
+                  {courseOptions.sections.map((sec: any) => (
+                    <option key={sec.id} value={sec.id}>
+                      {sec.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div className="flex justify-end gap-2 pt-2">
+                <Button type="button" variant="outline" onClick={() => setShowAddCourse(false)}>
+                  Cancel
+                </Button>
+                <Button type="submit" disabled={isSubmitting} className="bg-blue-600 text-white">
+                  {isSubmitting ? 'Creating...' : 'Create Course'}
+                </Button>
+              </div>
+            </form>
           </div>
         </div>
       )}

@@ -98,6 +98,73 @@ export class LmsService {
     }));
   }
 
+  async getFacultyCourseOptions(userId: string) {
+    const faculty = await this.prisma.faculty.findUnique({ where: { userId } });
+    if (!faculty) throw new NotFoundException('Faculty profile not found');
+
+    const [subjects, sections] = await Promise.all([
+      this.prisma.subject.findMany({
+        where: { departmentId: faculty.departmentId, isActive: true },
+        orderBy: [{ semesterNumber: 'asc' }, { code: 'asc' }],
+      }),
+      this.prisma.section.findMany({
+        where: { departmentId: faculty.departmentId },
+        orderBy: { name: 'asc' },
+      }),
+    ]);
+    return { subjects, sections };
+  }
+
+  async createFacultyCourse(userId: string, data: { subjectId: string; sectionId: string }) {
+    if (!data.subjectId || !data.sectionId) {
+      throw new BadRequestException('Subject and section are required');
+    }
+    const faculty = await this.prisma.faculty.findUnique({ where: { userId } });
+    if (!faculty) throw new NotFoundException('Faculty profile not found');
+
+    const [subject, section] = await Promise.all([
+      this.prisma.subject.findUnique({ where: { id: data.subjectId } }),
+      this.prisma.section.findUnique({ where: { id: data.sectionId } }),
+    ]);
+    if (!subject || !section) throw new NotFoundException('Subject or section not found');
+
+    const existing = await this.prisma.courseOffering.findFirst({
+      where: {
+        subjectId: subject.id,
+        sectionId: section.id,
+        facultyId: faculty.id,
+      },
+    });
+    if (existing) return existing;
+
+    let semester = await this.prisma.semester.findFirst({
+      where: {
+        number: subject.semesterNumber || 1,
+        departmentId: section.departmentId,
+        regulationId: subject.regulationId,
+      },
+    });
+    if (!semester) {
+      semester = await this.prisma.semester.create({
+        data: {
+          number: subject.semesterNumber || 1,
+          departmentId: section.departmentId,
+          regulationId: subject.regulationId,
+        },
+      });
+    }
+
+    return this.prisma.courseOffering.create({
+      data: {
+        subjectId: subject.id,
+        sectionId: section.id,
+        facultyId: faculty.id,
+        semesterId: semester.id,
+      },
+      include: { subject: true, section: true },
+    });
+  }
+
   // ── Course Details (Section-Isolated for Students) ──
   async getCourseDetails(courseOfferingId: string, userId?: string, role?: string) {
     const co = await this.prisma.courseOffering.findUnique({

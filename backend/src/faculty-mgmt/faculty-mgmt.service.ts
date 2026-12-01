@@ -269,6 +269,17 @@ export class FacultyMgmtService {
         githubUrl: s.skillProfile?.githubUrl,
         linkedinUrl: s.skillProfile?.linkedinUrl,
         portfolioUrl: s.skillProfile?.portfolioUrl,
+        photoUrl: s.photoUrl,
+        experiences: (s.experiences || []).map((e: any) => ({
+          id: e.id,
+          company: e.company,
+          role: e.role,
+          type: e.type,
+          startDate: e.startDate,
+          endDate: e.endDate,
+          isCurrent: e.isCurrent,
+          description: e.description,
+        })),
         isShortlisted: (s as any).talentShortlists?.length > 0,
       };
     });

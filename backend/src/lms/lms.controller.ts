@@ -35,6 +35,23 @@ export class LmsController {
     return this.service.getCourses(req.user.sub, req.user.role);
   }
 
+  @Get('options')
+  @Roles(UserRole.FACULTY, UserRole.HOD)
+  @ApiOperation({ summary: 'Get department subjects and sections for faculty LMS course creation' })
+  getFacultyCourseOptions(@Req() req: any) {
+    return this.service.getFacultyCourseOptions(req.user.sub);
+  }
+
+  @Post('courses')
+  @Roles(UserRole.FACULTY, UserRole.HOD)
+  @ApiOperation({ summary: 'Initialize an LMS course offering for faculty' })
+  createFacultyCourse(
+    @Req() req: any,
+    @Body() body: { subjectId: string; sectionId: string },
+  ) {
+    return this.service.createFacultyCourse(req.user.sub, body);
+  }
+
   @Get('courses/:id')
   @Roles(UserRole.FACULTY, UserRole.HOD, UserRole.STUDENT)
   @ApiOperation({ summary: 'Get course details with materials, assignments, quizzes' })
