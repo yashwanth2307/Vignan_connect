@@ -7,12 +7,15 @@ import {
 } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { WebhookService } from '../webhooks/webhook.service';
+import { PdfIntegrityService } from './pdf-integrity.service';
+import * as path from 'path';
 
 @Injectable()
 export class GroupsService {
   constructor(
     private prisma: PrismaService,
     private webhooks: WebhookService,
+    private pdfIntegrity: PdfIntegrityService,
   ) {}
 
   // ── Group CRUD ──
@@ -272,10 +275,14 @@ export class GroupsService {
         submissions: {
           include: {
             student: {
-              include: { user: { select: { name: true, email: true } } },
+              select: {
+                id: true,
+                rollNo: true,
+                user: { select: { name: true, email: true } },
+              },
             },
           },
-          orderBy: { submittedAt: 'desc' },
+          orderBy: [{ needsReview: 'desc' }, { submittedAt: 'desc' }],
         },
         _count: { select: { submissions: true } },
       },
@@ -291,10 +298,11 @@ export class GroupsService {
   async submitAssignment(
     assignmentId: string,
     dto: {
-      content: string;
+      content?: string;
       fileUrl?: string;
     },
     userId: string,
+    file?: Express.Multer.File,
   ) {
     const student = await this.prisma.student.findUnique({ where: { userId } });
     if (!student) throw new ForbiddenException('Only students can submit');
@@ -324,6 +332,45 @@ export class GroupsService {
       );
     }
 
+    // Strictly enforce PDF submission (.pdf file upload or verified .pdf link)
+    const rawUrl = (dto.fileUrl || '').trim();
+    if (!file && (!rawUrl || !rawUrl.toLowerCase().split('?')[0].endsWith('.pdf'))) {
+      throw new BadRequestException(
+        'Assignments must be submitted in PDF (.pdf) format.',
+      );
+    }
+
+    let resolvedFileUrl = rawUrl;
+    let fileHash: string | null = null;
+    let extractedText = '';
+    let pdfFingerprintJson: string | null = null;
+
+    if (file) {
+      const diskPath = file.path || path.join(process.cwd(), 'uploads', 'assignments', file.filename);
+      try {
+        const pdfInfo = this.pdfIntegrity.extractPdfInfo({
+          filePath: diskPath,
+          originalName: file.originalname,
+        });
+        fileHash = pdfInfo.fileHash;
+        extractedText = pdfInfo.extractedText;
+        pdfFingerprintJson = pdfInfo.fingerprintJson;
+        resolvedFileUrl = `/uploads/assignments/${file.filename}`;
+      } catch (err) {
+        try {
+          const fs = require('fs');
+          if (fs.existsSync(diskPath)) fs.unlinkSync(diskPath);
+        } catch { /* ignore cleanup */ }
+        throw err;
+      }
+    }
+
+    const noteContent =
+      (dto.content || '').trim() ||
+      (extractedText
+        ? extractedText.slice(0, 500)
+        : `Submitted PDF: ${file?.originalname || 'assignment.pdf'}`);
+
     // Create or update submission
     const existing = await this.prisma.groupSubmission.findUnique({
       where: {
@@ -331,28 +378,44 @@ export class GroupsService {
       },
     });
 
-    if (existing) {
-      // Update existing submission
-      return this.prisma.groupSubmission.update({
-        where: { id: existing.id },
-        data: {
-          content: dto.content,
-          fileUrl: dto.fileUrl,
-          status: 'SUBMITTED',
-          submittedAt: new Date(),
-          similarityScore: null,
-          similarToId: null,
-        },
-      });
-    }
+    const saved = existing
+      ? await this.prisma.groupSubmission.update({
+          where: { id: existing.id },
+          data: {
+            content: noteContent,
+            fileUrl: resolvedFileUrl,
+            fileHash,
+            extractedText,
+            pdfFingerprint: pdfFingerprintJson,
+            status: 'SUBMITTED',
+            submittedAt: new Date(),
+            similarityScore: null,
+            aiGeneratedScore: null,
+            handwritingScore: null,
+            integrityStatus: 'PENDING',
+            integritySummary: null,
+            needsReview: false,
+            similarToId: null,
+          },
+        })
+      : await this.prisma.groupSubmission.create({
+          data: {
+            assignmentId,
+            studentId: student.id,
+            content: noteContent,
+            fileUrl: resolvedFileUrl,
+            fileHash,
+            extractedText,
+            pdfFingerprint: pdfFingerprintJson,
+          },
+        });
 
-    return this.prisma.groupSubmission.create({
-      data: {
-        assignmentId,
-        studentId: student.id,
-        content: dto.content,
-        fileUrl: dto.fileUrl,
-      },
+    // Automatically run AI-generated, duplicate, and same-handwriting scan & mark suspicious submissions for review
+    await this.evaluateAndPersistIntegrity(assignmentId);
+
+    return this.prisma.groupSubmission.findUnique({
+      where: { id: saved.id },
+      include: { assignment: true },
     });
   }
 
@@ -370,7 +433,7 @@ export class GroupsService {
     });
   }
 
-  // ── AI Plagiarism Detection ──
+  // ── AI, Handwriting & Plagiarism Detection ──
 
   async runPlagiarismCheck(assignmentId: string, userId: string) {
     const assignment = await this.prisma.groupAssignment.findUnique({
@@ -387,143 +450,91 @@ export class GroupsService {
       );
     }
 
-    const submissions = await this.prisma.groupSubmission.findMany({
-      where: { assignmentId },
-      include: {
-        student: { include: { user: { select: { name: true } } } },
-      },
-    });
-
-    if (submissions.length < 2) {
+    const evaluation = await this.evaluateAndPersistIntegrity(assignmentId);
+    if (evaluation.totalSubmissions === 0) {
       return {
-        message: 'Need at least 2 submissions to run plagiarism check',
+        message: 'No submissions available yet to analyze',
+        totalSubmissions: 0,
+        flagged: 0,
+        flaggedForReview: 0,
+        clean: 0,
         results: [],
       };
     }
 
-    const results: Array<{
-      submissionId: string;
-      studentName: string;
-      similarityScore: number;
-      similarToId: string | null;
-      similarToName: string | null;
-      status: string;
-    }> = [];
+    return evaluation;
+  }
 
-    // Compare each submission against all others using Jaccard n-gram similarity
-    for (let i = 0; i < submissions.length; i++) {
-      let maxSimilarity = 0;
-      let mostSimilarId: string | null = null;
-      let mostSimilarName: string | null = null;
-
-      for (let j = 0; j < submissions.length; j++) {
-        if (i === j) continue;
-
-        const similarity = this.calculateSimilarity(
-          submissions[i].content,
-          submissions[j].content,
-        );
-
-        if (similarity > maxSimilarity) {
-          maxSimilarity = similarity;
-          mostSimilarId = submissions[j].id;
-          mostSimilarName = submissions[j].student.user.name;
-        }
-      }
-
-      const similarityPercent = Math.round(maxSimilarity * 100);
-      const status = similarityPercent >= 70 ? 'FLAGGED' : 'REVIEWED';
-
-      // Update the submission with plagiarism results
-      await this.prisma.groupSubmission.update({
-        where: { id: submissions[i].id },
-        data: {
-          similarityScore: similarityPercent,
-          similarToId: similarityPercent >= 40 ? mostSimilarId : null,
-          status,
+  private async evaluateAndPersistIntegrity(assignmentId: string) {
+    const submissions = await this.prisma.groupSubmission.findMany({
+      where: { assignmentId },
+      include: {
+        student: {
+          select: {
+            id: true,
+            rollNo: true,
+            user: { select: { name: true } },
+          },
         },
-      });
+      },
+    });
 
-      results.push({
-        submissionId: submissions[i].id,
-        studentName: submissions[i].student.user.name,
-        similarityScore: similarityPercent,
-        similarToId: similarityPercent >= 40 ? mostSimilarId : null,
-        similarToName: similarityPercent >= 40 ? mostSimilarName : null,
-        status,
+    if (submissions.length === 0) {
+      return {
+        totalSubmissions: 0,
+        flagged: 0,
+        flaggedForReview: 0,
+        clean: 0,
+        results: [],
+      };
+    }
+
+    const evaluated = await this.pdfIntegrity.evaluateCohort(
+      submissions.map((s) => ({
+        id: s.id,
+        studentId: s.studentId,
+        studentName: s.student.user.name,
+        studentRollNumber: s.student.rollNo,
+        fileUrl: s.fileUrl,
+        fileHash: s.fileHash,
+        extractedText: s.extractedText,
+        content: s.content,
+        pdfFingerprint: s.pdfFingerprint,
+        aiGeneratedScore: null,
+        status: s.status,
+      })),
+    );
+
+    for (const item of evaluated) {
+      const existing = submissions.find((s) => s.id === item.submissionId);
+      const keepVerified = existing?.status === 'VERIFIED';
+
+      await this.prisma.groupSubmission.update({
+        where: { id: item.submissionId },
+        data: {
+          aiGeneratedScore: item.aiGeneratedScore,
+          handwritingScore: item.handwritingScore,
+          similarityScore: item.similarityScore,
+          similarToId: item.similarToId,
+          needsReview: keepVerified ? false : item.needsReview,
+          integrityStatus: keepVerified ? 'REVIEW_APPROVED' : item.integrityStatus,
+          integritySummary: item.integritySummary,
+          status: keepVerified ? 'VERIFIED' : item.status,
+        },
       });
     }
 
     return {
-      totalSubmissions: submissions.length,
-      flagged: results.filter((r) => r.status === 'FLAGGED').length,
-      clean: results.filter((r) => r.status === 'REVIEWED').length,
-      results: results.sort((a, b) => b.similarityScore - a.similarityScore),
+      totalSubmissions: evaluated.length,
+      flagged: evaluated.filter((r) => r.needsReview || r.status === 'FLAGGED').length,
+      flaggedForReview: evaluated.filter((r) => r.needsReview).length,
+      clean: evaluated.filter((r) => !r.needsReview && r.status !== 'FLAGGED').length,
+      results: evaluated.sort(
+        (a, b) =>
+          Math.max(b.similarityScore, b.aiGeneratedScore, b.handwritingScore) -
+          Math.max(a.similarityScore, a.aiGeneratedScore, a.handwritingScore),
+      ),
     };
-  }
-
-  /**
-   * AI Plagiarism Detection — Jaccard n-gram similarity
-   * Breaks text into overlapping n-grams (shingles) and computes
-   * the Jaccard coefficient: |A ∩ B| / |A ∪ B|
-   */
-  private calculateSimilarity(text1: string, text2: string): number {
-    const normalize = (text: string) =>
-      text
-        .toLowerCase()
-        .replace(/[^a-z0-9\s]/g, '')
-        .replace(/\s+/g, ' ')
-        .trim();
-
-    const getNGrams = (text: string, n: number = 3): Set<string> => {
-      const words = text.split(' ');
-      const ngrams = new Set<string>();
-      for (let i = 0; i <= words.length - n; i++) {
-        ngrams.add(words.slice(i, i + n).join(' '));
-      }
-      return ngrams;
-    };
-
-    const norm1 = normalize(text1);
-    const norm2 = normalize(text2);
-
-    if (!norm1 || !norm2) return 0;
-
-    // Use multiple n-gram sizes for better accuracy
-    let totalSimilarity = 0;
-
-    for (const n of [2, 3, 4]) {
-      const grams1 = getNGrams(norm1, n);
-      const grams2 = getNGrams(norm2, n);
-
-      if (grams1.size === 0 || grams2.size === 0) continue;
-
-      let intersection = 0;
-      for (const gram of grams1) {
-        if (grams2.has(gram)) intersection++;
-      }
-
-      const union = grams1.size + grams2.size - intersection;
-      totalSimilarity += union > 0 ? intersection / union : 0;
-    }
-
-    // Also compare character-level trigrams for shorter texts
-    const charGrams1 = new Set<string>();
-    const charGrams2 = new Set<string>();
-    for (let i = 0; i <= norm1.length - 3; i++)
-      charGrams1.add(norm1.slice(i, i + 3));
-    for (let i = 0; i <= norm2.length - 3; i++)
-      charGrams2.add(norm2.slice(i, i + 3));
-
-    let charIntersection = 0;
-    for (const gram of charGrams1) {
-      if (charGrams2.has(gram)) charIntersection++;
-    }
-    const charUnion = charGrams1.size + charGrams2.size - charIntersection;
-    const charSimilarity = charUnion > 0 ? charIntersection / charUnion : 0;
-
-    // Weighted average: word n-grams (60%) + char trigrams (40%)
-    return (totalSimilarity / 3) * 0.6 + charSimilarity * 0.4;
   }
 
   // ── Faculty Review & V-Points ──
@@ -563,6 +574,8 @@ export class GroupsService {
       where: { id: submissionId },
       data: {
         status: dto.status,
+        needsReview: dto.status === 'FLAGGED',
+        integrityStatus: dto.status === 'VERIFIED' ? 'REVIEW_APPROVED' : submission.integrityStatus || 'FLAGGED_MANUAL',
         vPointsAwarded: vPoints,
         facultyRemarks: dto.facultyRemarks,
         reviewedAt: new Date(),
@@ -617,6 +630,7 @@ export class GroupsService {
       pending: (totalMembers?.group._count.members || 0) - submissions.length,
       verified: submissions.filter((s) => s.status === 'VERIFIED').length,
       flagged: submissions.filter((s) => s.status === 'FLAGGED').length,
+      flaggedForReview: submissions.filter((s) => s.needsReview).length,
       reviewed: submissions.filter((s) => s.status === 'REVIEWED').length,
       totalVPointsAwarded: submissions.reduce(
         (sum, s) => sum + s.vPointsAwarded,

@@ -9,7 +9,14 @@ import {
   Query,
   UseGuards,
   Req,
+  UseInterceptors,
+  UploadedFile,
+  BadRequestException,
 } from '@nestjs/common';
+import { FileInterceptor } from '@nestjs/platform-express';
+import { diskStorage } from 'multer';
+import { extname } from 'path';
+import * as fs from 'fs';
 import { ApiTags, ApiBearerAuth, ApiOperation } from '@nestjs/swagger';
 import { GroupsService } from './groups.service';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
@@ -170,13 +177,45 @@ export class GroupsController {
 
   @Post('assignments/:assignmentId/submit')
   @Roles(UserRole.STUDENT)
-  @ApiOperation({ summary: 'Submit assignment (student)' })
+  @UseInterceptors(
+    FileInterceptor('file', {
+      storage: diskStorage({
+        destination: (_req, _file, cb) => {
+          const dir = './uploads/assignments';
+          if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
+          cb(null, dir);
+        },
+        filename: (_req, file, cb) => {
+          const uniqueSuffix = Date.now() + '-' + Math.round(Math.random() * 1e9);
+          cb(null, `${uniqueSuffix}${extname(file.originalname || '.pdf')}`);
+        },
+      }),
+      fileFilter: (_req, file, cb) => {
+        if (
+          file.mimetype === 'application/pdf' ||
+          (file.originalname || '').toLowerCase().endsWith('.pdf')
+        ) {
+          cb(null, true);
+        } else {
+          cb(
+            new BadRequestException(
+              'Only PDF (.pdf) files are allowed for assignment submissions!',
+            ),
+            false,
+          );
+        }
+      },
+      limits: { fileSize: 20 * 1024 * 1024 }, // 20MB max PDF
+    }),
+  )
+  @ApiOperation({ summary: 'Submit assignment in PDF format (student)' })
   submitAssignment(
     @Param('assignmentId') assignmentId: string,
-    @Body() dto: { content: string; fileUrl?: string },
+    @Body() dto: { content?: string; fileUrl?: string },
+    @UploadedFile() file: Express.Multer.File,
     @Req() req: any,
   ) {
-    return this.service.submitAssignment(assignmentId, dto, req.user.sub);
+    return this.service.submitAssignment(assignmentId, dto, req.user.sub, file);
   }
 
   @Get('assignments/:assignmentId/my-submission')

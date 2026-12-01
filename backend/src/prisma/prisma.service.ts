@@ -332,6 +332,22 @@ export class PrismaService
         "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
         CONSTRAINT "ai_feedback_pkey" PRIMARY KEY ("id")
       );`,
+      `ALTER TABLE "group_submissions" ADD COLUMN IF NOT EXISTS "fileHash" TEXT;`,
+      `ALTER TABLE "group_submissions" ADD COLUMN IF NOT EXISTS "extractedText" TEXT;`,
+      `ALTER TABLE "group_submissions" ADD COLUMN IF NOT EXISTS "pdfFingerprint" TEXT;`,
+      `ALTER TABLE "group_submissions" ADD COLUMN IF NOT EXISTS "aiGeneratedScore" DOUBLE PRECISION;`,
+      `ALTER TABLE "group_submissions" ADD COLUMN IF NOT EXISTS "handwritingScore" DOUBLE PRECISION;`,
+      `ALTER TABLE "group_submissions" ADD COLUMN IF NOT EXISTS "integrityStatus" TEXT NOT NULL DEFAULT 'PENDING';`,
+      `ALTER TABLE "group_submissions" ADD COLUMN IF NOT EXISTS "integritySummary" TEXT;`,
+      `ALTER TABLE "group_submissions" ADD COLUMN IF NOT EXISTS "needsReview" BOOLEAN NOT NULL DEFAULT false;`,
+      `ALTER TABLE "submissions" ADD COLUMN IF NOT EXISTS "fileHash" TEXT;`,
+      `ALTER TABLE "submissions" ADD COLUMN IF NOT EXISTS "pdfFingerprint" TEXT;`,
+      `ALTER TABLE "submissions" ADD COLUMN IF NOT EXISTS "aiGeneratedScore" DOUBLE PRECISION;`,
+      `ALTER TABLE "submissions" ADD COLUMN IF NOT EXISTS "handwritingScore" DOUBLE PRECISION;`,
+      `ALTER TABLE "submissions" ADD COLUMN IF NOT EXISTS "similarityScore" DOUBLE PRECISION;`,
+      `ALTER TABLE "submissions" ADD COLUMN IF NOT EXISTS "integrityStatus" TEXT DEFAULT 'PENDING';`,
+      `ALTER TABLE "submissions" ADD COLUMN IF NOT EXISTS "integritySummary" TEXT;`,
+      `ALTER TABLE "submissions" ADD COLUMN IF NOT EXISTS "needsReview" BOOLEAN NOT NULL DEFAULT false;`,
     ];
 
     for (const sql of ddlStatements) {

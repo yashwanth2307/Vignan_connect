@@ -555,6 +555,14 @@ model Submission {
   isFlagged    Boolean    @default(false)
   remarks      String?
   status       String     @default("SUBMITTED")
+  fileHash         String?
+  pdfFingerprint   String?
+  aiGeneratedScore Float?
+  handwritingScore Float?
+  similarityScore  Float?
+  integrityStatus  String?  @default("PENDING")
+  integritySummary String?
+  needsReview      Boolean  @default(false)
 
   // V-Connect 2.0 Additions
   submissionGrade SubmissionGrade?
@@ -1132,20 +1140,28 @@ model GroupAssignment {
 }
 
 model GroupSubmission {
-  id              String          @id @default(uuid())
-  assignmentId    String
-  assignment      GroupAssignment @relation(fields: [assignmentId], references: [id], onDelete: Cascade)
-  studentId       String
-  student         Student         @relation(fields: [studentId], references: [id])
-  content         String // Text content of submission
-  fileUrl         String? // Optional file attachment
-  status          String          @default("SUBMITTED") // SUBMITTED, REVIEWED, FLAGGED, VERIFIED
-  similarityScore Float? // 0-100 plagiarism percentage
-  similarToId     String? // ID of most-similar submission
-  vPointsAwarded  Int             @default(0)
-  facultyRemarks  String?
-  reviewedAt      DateTime?
-  submittedAt     DateTime        @default(now())
+  id               String          @id @default(uuid())
+  assignmentId     String
+  assignment       GroupAssignment @relation(fields: [assignmentId], references: [id], onDelete: Cascade)
+  studentId        String
+  student          Student         @relation(fields: [studentId], references: [id])
+  content          String          @default("") // Student notes or extracted preview
+  fileUrl          String?         // Mandatory PDF attachment URL (/uploads/assignments/...)
+  fileHash         String?         // SHA-256 hash of submitted PDF
+  extractedText    String?         // Text extracted from PDF streams
+  pdfFingerprint   String?         // Structural + image/handwriting scan fingerprint JSON
+  status           String          @default("SUBMITTED") // SUBMITTED, REVIEWED, FLAGGED, VERIFIED
+  similarityScore  Float?          // 0-100 plagiarism/text similarity percentage
+  aiGeneratedScore Float?          // 0-100 likelihood PDF text is AI-generated
+  handwritingScore Float?          // 0-100 same-handwriting / shared-scan match vs peers
+  integrityStatus  String          @default("PENDING") // PENDING, CLEAN, FLAGGED_AI_GENERATED, FLAGGED_SIMILAR_HANDWRITING, FLAGGED_DUPLICATE_PDF, FLAGGED_PLAGIARISM, REVIEW_APPROVED
+  integritySummary String?         // Human-readable reason for faculty review
+  needsReview      Boolean         @default(false)
+  similarToId      String?         // ID of most-similar peer submission
+  vPointsAwarded   Int             @default(0)
+  facultyRemarks   String?
+  reviewedAt       DateTime?
+  submittedAt      DateTime        @default(now())
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt

@@ -49,7 +49,6 @@ const principalNav: NavItem[] = [
 const adminNav: NavItem[] = [
     { label: 'Dashboard', href: '/dashboard/admin', icon: LayoutDashboard },
     { label: 'AI Campus Assistant', href: '/dashboard/ai-assistant', icon: Bot, badge: 'AI' },
-    { label: 'LMS Courses', href: '/dashboard/lms', icon: BookOpen },
     { label: 'Academic Intelligence', href: '/dashboard/academic-intelligence', icon: ShieldCheck, badge: 'New', requiredPerm: 'VIEW_REPORTS' },
     { label: 'Accreditation (NAAC/NBA)', href: '/dashboard/admin/accreditation', icon: Award, requiredPerm: 'VIEW_REPORTS' },
     { label: 'Admissions Pipeline', href: '/dashboard/admin/admissions', icon: FileCheck, requiredPerm: 'MANAGE_ADMISSIONS' },

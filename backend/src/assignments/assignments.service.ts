@@ -4,10 +4,15 @@ import {
   ForbiddenException,
 } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
+import { PdfIntegrityService } from '../groups/pdf-integrity.service';
+import * as path from 'path';
 
 @Injectable()
 export class AssignmentsService {
-  constructor(private prisma: PrismaService) {}
+  constructor(
+    private prisma: PrismaService,
+    private pdfIntegrity: PdfIntegrityService,
+  ) {}
 
   // Faculty: Create assignment
   async create(data: {
@@ -72,7 +77,7 @@ export class AssignmentsService {
     });
   }
 
-  // Student: Submit or Resubmit assignment (PDF format)
+  // Student: Submit or Resubmit assignment (PDF format + AI/handwriting integrity check)
   async submitAssignment(
     assignmentId: string,
     fileUrl: string,
@@ -86,6 +91,18 @@ export class AssignmentsService {
     });
     if (!assignment) throw new NotFoundException('Assignment not found');
 
+    let fileHash: string | null = null;
+    let pdfFingerprintJson: string | null = null;
+    let extractedText = '';
+
+    if (fileUrl.startsWith('/uploads/')) {
+      const diskPath = path.join(process.cwd(), fileUrl.replace(/^\//, ''));
+      const pdfInfo = this.pdfIntegrity.extractPdfInfo({ filePath: diskPath });
+      fileHash = pdfInfo.fileHash;
+      pdfFingerprintJson = pdfInfo.fingerprintJson;
+      extractedText = pdfInfo.extractedText;
+    }
+
     const existing = await this.prisma.submission.findUnique({
       where: {
         assignmentId_studentId: {
@@ -95,27 +112,67 @@ export class AssignmentsService {
       },
     });
 
-    if (existing) {
-      // If submission exists, update file and set status to RESUBMITTED
-      return this.prisma.submission.update({
-        where: { id: existing.id },
+    const saved = existing
+      ? await this.prisma.submission.update({
+          where: { id: existing.id },
+          data: {
+            fileUrl,
+            fileHash,
+            pdfFingerprint: pdfFingerprintJson,
+            submittedAt: new Date(),
+            isFlagged: false,
+            needsReview: false,
+            status: 'RESUBMITTED',
+          },
+        })
+      : await this.prisma.submission.create({
+          data: {
+            assignmentId,
+            studentId: student.id,
+            fileUrl,
+            fileHash,
+            pdfFingerprint: pdfFingerprintJson,
+            status: 'SUBMITTED',
+          },
+        });
+
+    // Evaluate AI & same-handwriting/duplicate integrity across cohort
+    const allSubs = await this.prisma.submission.findMany({
+      where: { assignmentId },
+      include: { student: { select: { id: true, rollNo: true, user: { select: { name: true } } } } },
+    });
+
+    const cohort = await this.pdfIntegrity.evaluateCohort(
+      allSubs.map((s) => ({
+        id: s.id,
+        studentId: s.studentId,
+        studentName: s.student.user.name,
+        studentRollNumber: s.student.rollNo,
+        fileUrl: s.fileUrl,
+        fileHash: s.fileHash,
+        extractedText: s.id === saved.id ? extractedText : '',
+        content: '',
+        pdfFingerprint: s.pdfFingerprint,
+        status: s.status,
+      })),
+    );
+
+    for (const item of cohort) {
+      await this.prisma.submission.update({
+        where: { id: item.submissionId },
         data: {
-          fileUrl,
-          submittedAt: new Date(),
-          isFlagged: false,
-          status: 'RESUBMITTED',
+          aiGeneratedScore: item.aiGeneratedScore,
+          handwritingScore: item.handwritingScore,
+          similarityScore: item.similarityScore,
+          integrityStatus: item.integrityStatus,
+          integritySummary: item.integritySummary,
+          needsReview: item.needsReview,
+          isFlagged: item.needsReview,
         },
       });
     }
 
-    return this.prisma.submission.create({
-      data: {
-        assignmentId,
-        studentId: student.id,
-        fileUrl,
-        status: 'SUBMITTED',
-      },
-    });
+    return this.prisma.submission.findUnique({ where: { id: saved.id } });
   }
 
   // Faculty: Flag submission for resubmission with remarks

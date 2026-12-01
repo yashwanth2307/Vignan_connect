@@ -421,36 +421,87 @@ function AssignmentDetailView({ assignment, isStudent, onBack }: {
     isStudent: boolean;
     onBack: () => void;
 }) {
+    const [detailData, setDetailData] = useState<GroupAssignment>(assignment);
     const [submissionContent, setSubmissionContent] = useState('');
+    const [pdfFile, setPdfFile] = useState<File | null>(null);
+    const [uploadError, setUploadError] = useState('');
     const [mySubmission, setMySubmission] = useState<any>(null);
     const [submitting, setSubmitting] = useState(false);
     const [plagiarismLoading, setPlagiarismLoading] = useState(false);
     const [plagiarismResult, setPlagiarismResult] = useState<any>(null);
+    const [filterFlaggedOnly, setFilterFlaggedOnly] = useState(false);
     const [reviewingId, setReviewingId] = useState<string | null>(null);
     const [reviewRemarks, setReviewRemarks] = useState('');
     const [reviewPoints, setReviewPoints] = useState('');
 
+    const backendOrigin = (process.env.NEXT_PUBLIC_API_URL || 'http://localhost:4000/api').replace(/\/api$/, '');
+    const resolvePdfUrl = (url?: string | null) => {
+        if (!url) return '';
+        return url.startsWith('/uploads') ? `${backendOrigin}${url}` : url;
+    };
+
+    const reloadDetail = useCallback(async () => {
+        try {
+            const detail = await api.get<GroupAssignment>(`/groups/assignments/${assignment.id}`);
+            setDetailData(detail);
+        } catch { /* silent */ }
+    }, [assignment.id]);
+
     useEffect(() => {
+        setDetailData(assignment);
         if (isStudent) {
             api.get(`/groups/assignments/${assignment.id}/my-submission`).then(setMySubmission).catch(() => { });
         }
-    }, [assignment.id, isStudent]);
+    }, [assignment, isStudent]);
+
+    const handleFileSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
+        const file = e.target.files?.[0] || null;
+        setUploadError('');
+        if (!file) {
+            setPdfFile(null);
+            return;
+        }
+        if (file.type !== 'application/pdf' && !file.name.toLowerCase().endsWith('.pdf')) {
+            setPdfFile(null);
+            setUploadError('Only PDF (.pdf) files are accepted for assignment submissions.');
+            e.target.value = '';
+            return;
+        }
+        setPdfFile(file);
+    };
 
     const handleSubmit = async () => {
-        if (!submissionContent.trim()) return;
+        if (!pdfFile) {
+            setUploadError('Please select a PDF (.pdf) file to submit.');
+            return;
+        }
         setSubmitting(true);
+        setUploadError('');
         try {
-            const sub = await api.post(`/groups/assignments/${assignment.id}/submit`, { content: submissionContent });
+            const formData = new FormData();
+            formData.append('file', pdfFile);
+            if (submissionContent.trim()) {
+                formData.append('content', submissionContent.trim());
+            }
+            const sub = await api.fetch(`/groups/assignments/${detailData.id}/submit`, {
+                method: 'POST',
+                body: formData,
+            });
             setMySubmission(sub);
-        } catch { /* silent */ }
+            setPdfFile(null);
+            setSubmissionContent('');
+        } catch (err: any) {
+            setUploadError(err?.message || 'Failed to upload PDF assignment');
+        }
         setSubmitting(false);
     };
 
     const runPlagiarismCheck = async () => {
         setPlagiarismLoading(true);
         try {
-            const result = await api.post(`/groups/assignments/${assignment.id}/plagiarism-check`);
+            const result = await api.post(`/groups/assignments/${detailData.id}/plagiarism-check`);
             setPlagiarismResult(result);
+            await reloadDetail();
         } catch { /* silent */ }
         setPlagiarismLoading(false);
     };
@@ -462,17 +513,18 @@ function AssignmentDetailView({ assignment, isStudent, onBack }: {
                 vPointsAwarded: reviewPoints ? parseInt(reviewPoints) : undefined,
                 facultyRemarks: reviewRemarks || undefined,
             });
-            // Refresh
-            const detail = await api.get<GroupAssignment>(`/groups/assignments/${assignment.id}`);
-            Object.assign(assignment, detail);
+            await reloadDetail();
             setReviewingId(null);
             setReviewRemarks('');
             setReviewPoints('');
-            onBack();
         } catch { /* silent */ }
     };
 
-    const isPastDue = new Date(assignment.dueAt) < new Date();
+    const isPastDue = new Date(detailData.dueAt) < new Date();
+    const flaggedCount = (detailData.submissions || []).filter((s: any) => s.needsReview || s.status === 'FLAGGED').length;
+    const displayedSubmissions = (detailData.submissions || []).filter((s: any) =>
+        filterFlaggedOnly ? (s.needsReview || s.status === 'FLAGGED') : true
+    );
 
     return (
         <div className="overflow-y-auto h-full p-4 space-y-4">
@@ -485,54 +537,90 @@ function AssignmentDetailView({ assignment, isStudent, onBack }: {
                 <CardHeader>
                     <div className="flex items-start justify-between">
                         <div>
-                            <CardTitle className="text-lg">{assignment.title}</CardTitle>
-                            <CardDescription className="mt-1">{assignment.description}</CardDescription>
+                            <CardTitle className="text-lg">{detailData.title}</CardTitle>
+                            <CardDescription className="mt-1">{detailData.description}</CardDescription>
                         </div>
                         <div className="flex items-center gap-1 bg-amber-50 dark:bg-amber-950/30 px-2 py-1 rounded-lg">
                             <Award className="w-4 h-4 text-amber-500" />
-                            <span className="text-sm font-bold text-amber-600">{assignment.maxPoints} V-Points</span>
+                            <span className="text-sm font-bold text-amber-600">{detailData.maxPoints} V-Points</span>
                         </div>
                     </div>
                 </CardHeader>
                 <CardContent>
-                    <div className="flex gap-4 text-sm">
+                    <div className="flex flex-wrap gap-4 text-sm items-center">
                         <span className={`flex items-center gap-1 ${isPastDue ? 'text-red-500' : 'text-green-600'}`}>
                             <Clock className="w-4 h-4" />
-                            Due: {new Date(assignment.dueAt).toLocaleString()}
+                            Due: {new Date(detailData.dueAt).toLocaleString()}
+                        </span>
+                        <span className="px-2 py-0.5 rounded bg-blue-100 dark:bg-blue-950 text-blue-700 dark:text-blue-300 text-xs font-medium">
+                            PDF Format Required • Auto AI &amp; Handwriting Scan
                         </span>
                     </div>
                 </CardContent>
             </Card>
 
-            {/* Student: Submit Assignment */}
+            {/* Student: Submit Assignment in PDF Format */}
             {isStudent && (
                 <Card>
                     <CardHeader>
                         <CardTitle className="text-base">
-                            {mySubmission ? 'Your Submission' : 'Submit Assignment'}
+                            {mySubmission ? 'Your Submitted Assignment (PDF)' : 'Submit Assignment (PDF Only)'}
                         </CardTitle>
                     </CardHeader>
                     <CardContent>
                         {mySubmission ? (
                             <div className="space-y-3">
-                                <div className="p-3 rounded-lg bg-[hsl(var(--accent))]">
-                                    <p className="text-sm whitespace-pre-wrap">{mySubmission.content}</p>
-                                </div>
-                                <div className="flex items-center gap-3 text-sm">
+                                {mySubmission.fileUrl && (
+                                    <a
+                                        href={resolvePdfUrl(mySubmission.fileUrl)}
+                                        target="_blank"
+                                        rel="noopener noreferrer"
+                                        className="inline-flex items-center gap-2 px-3 py-2 rounded-lg bg-blue-50 dark:bg-blue-950/40 text-blue-700 dark:text-blue-300 text-xs font-semibold hover:bg-blue-100"
+                                    >
+                                        <FileText className="w-4 h-4" /> View Submitted PDF
+                                    </a>
+                                )}
+                                {mySubmission.content && (
+                                    <div className="p-3 rounded-lg bg-[hsl(var(--accent))]">
+                                        <p className="text-xs text-[hsl(var(--muted-foreground))] mb-1 font-medium">Notes / Extracted Preview</p>
+                                        <p className="text-sm whitespace-pre-wrap line-clamp-4">{mySubmission.content}</p>
+                                    </div>
+                                )}
+                                <div className="flex flex-wrap items-center gap-3 text-xs">
                                     <StatusBadge status={mySubmission.status} />
+                                    {mySubmission.needsReview && (
+                                        <span className="px-2 py-0.5 rounded bg-red-100 dark:bg-red-950 text-red-700 dark:text-red-300 font-semibold flex items-center gap-1">
+                                            <AlertTriangle className="w-3.5 h-3.5" /> Marked for Faculty Review
+                                        </span>
+                                    )}
+                                    {mySubmission.aiGeneratedScore != null && (
+                                        <span className="text-[hsl(var(--muted-foreground))]">
+                                            AI Check: <strong>{Math.round(mySubmission.aiGeneratedScore)}%</strong>
+                                        </span>
+                                    )}
+                                    {mySubmission.handwritingScore != null && mySubmission.handwritingScore > 0 && (
+                                        <span className="text-[hsl(var(--muted-foreground))]">
+                                            Handwriting/Scan Match: <strong>{Math.round(mySubmission.handwritingScore)}%</strong>
+                                        </span>
+                                    )}
                                     {mySubmission.similarityScore != null && (
-                                        <span className={`flex items-center gap-1 ${mySubmission.similarityScore >= 70 ? 'text-red-500' : mySubmission.similarityScore >= 40 ? 'text-amber-500' : 'text-green-500'}`}>
+                                        <span className={`flex items-center gap-1 ${mySubmission.similarityScore >= 60 ? 'text-red-500' : mySubmission.similarityScore >= 40 ? 'text-amber-500' : 'text-green-500'}`}>
                                             <Shield className="w-3.5 h-3.5" />
-                                            {mySubmission.similarityScore}% similarity
+                                            {Math.round(mySubmission.similarityScore)}% overall similarity
                                         </span>
                                     )}
                                     {mySubmission.vPointsAwarded > 0 && (
-                                        <span className="flex items-center gap-1 text-amber-600">
+                                        <span className="flex items-center gap-1 text-amber-600 font-semibold">
                                             <Award className="w-3.5 h-3.5" />
                                             +{mySubmission.vPointsAwarded} V-Points
                                         </span>
                                     )}
                                 </div>
+                                {mySubmission.integritySummary && (
+                                    <p className="text-xs text-[hsl(var(--muted-foreground))] bg-[hsl(var(--accent))] p-2 rounded">
+                                        Integrity Audit: {mySubmission.integritySummary}
+                                    </p>
+                                )}
                                 {mySubmission.facultyRemarks && (
                                     <p className="text-sm text-[hsl(var(--muted-foreground))] italic">
                                         Faculty remarks: {mySubmission.facultyRemarks}
@@ -541,17 +629,37 @@ function AssignmentDetailView({ assignment, isStudent, onBack }: {
                             </div>
                         ) : (
                             <div className="space-y-3">
+                                <div>
+                                    <Label className="text-xs font-semibold mb-1.5 block">
+                                        Attach PDF File (.pdf only, max 20 MB)
+                                    </Label>
+                                    <input
+                                        type="file"
+                                        accept=".pdf,application/pdf"
+                                        onChange={handleFileSelect}
+                                        disabled={isPastDue}
+                                        className="block w-full text-xs text-[hsl(var(--muted-foreground))] file:mr-3 file:py-2 file:px-4 file:rounded-lg file:border-0 file:text-xs file:font-semibold file:bg-blue-50 file:text-blue-700 hover:file:bg-blue-100 border border-dashed border-[hsl(var(--border))] rounded-lg p-2"
+                                    />
+                                    {pdfFile && (
+                                        <p className="text-xs text-emerald-600 mt-1 font-medium">
+                                            Selected: {pdfFile.name} ({Math.round(pdfFile.size / 1024)} KB)
+                                        </p>
+                                    )}
+                                    {uploadError && (
+                                        <p className="text-xs text-red-500 mt-1 font-medium">{uploadError}</p>
+                                    )}
+                                </div>
                                 <textarea
                                     value={submissionContent}
                                     onChange={e => setSubmissionContent(e.target.value)}
-                                    placeholder="Write your assignment here..."
-                                    rows={8}
+                                    placeholder="Optional brief remarks or submission note for faculty..."
+                                    rows={3}
                                     disabled={isPastDue}
                                     className="w-full rounded-lg border border-[hsl(var(--border))] p-3 text-sm bg-[hsl(var(--background))] focus:outline-none focus:ring-2 focus:ring-[hsl(var(--primary))] resize-none"
                                 />
-                                <Button onClick={handleSubmit} disabled={!submissionContent.trim() || submitting || isPastDue} className="w-full">
+                                <Button onClick={handleSubmit} disabled={!pdfFile || submitting || isPastDue} className="w-full">
                                     {submitting ? <Loader2 className="w-4 h-4 animate-spin mr-2" /> : <Send className="w-4 h-4 mr-2" />}
-                                    {isPastDue ? 'Past Due Date' : 'Submit Assignment'}
+                                    {isPastDue ? 'Past Due Date' : 'Upload PDF & Submit Assignment'}
                                 </Button>
                             </div>
                         )}
@@ -559,21 +667,21 @@ function AssignmentDetailView({ assignment, isStudent, onBack }: {
                 </Card>
             )}
 
-            {/* Faculty: View Submissions & Plagiarism */}
+            {/* Faculty: AI, Same-Handwriting & PDF Plagiarism Review */}
             {!isStudent && (
                 <>
-                    {/* Plagiarism Check Button */}
+                    {/* Integrity Scanner Card */}
                     <Card className="border-purple-200 dark:border-purple-800">
                         <CardContent className="p-4">
-                            <div className="flex items-center justify-between">
+                            <div className="flex flex-wrap items-center justify-between gap-3">
                                 <div className="flex items-center gap-3">
                                     <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-purple-500 to-indigo-600 flex items-center justify-center">
                                         <Shield className="w-5 h-5 text-white" />
                                     </div>
                                     <div>
-                                        <h3 className="font-semibold text-sm">AI Plagiarism Detection</h3>
+                                        <h3 className="font-semibold text-sm">AI Content &amp; Same-Handwriting Detector</h3>
                                         <p className="text-xs text-[hsl(var(--muted-foreground))]">
-                                            Analyze all submissions for similarity
+                                            Auto-scans submitted PDFs for AI generation, duplicate scans, and matching handwriting
                                         </p>
                                     </div>
                                 </div>
@@ -584,40 +692,49 @@ function AssignmentDetailView({ assignment, isStudent, onBack }: {
                                     className="border-purple-300 text-purple-700 dark:border-purple-700 dark:text-purple-300"
                                 >
                                     {plagiarismLoading ? <Loader2 className="w-4 h-4 animate-spin mr-2" /> : <Shield className="w-4 h-4 mr-2" />}
-                                    Run Check
+                                    Run AI &amp; Handwriting Scan
                                 </Button>
                             </div>
 
-                            {/* Plagiarism Results */}
+                            {/* Scan Summary */}
                             {plagiarismResult && (
                                 <motion.div
                                     initial={{ opacity: 0, y: 10 }}
                                     animate={{ opacity: 1, y: 0 }}
                                     className="mt-4 space-y-2"
                                 >
-                                    <div className="flex gap-3 text-sm">
-                                        <span className="px-2 py-1 rounded bg-blue-100 dark:bg-blue-950 text-blue-700 dark:text-blue-300">
-                                            {plagiarismResult.totalSubmissions} checked
+                                    <div className="flex flex-wrap gap-2 text-xs">
+                                        <span className="px-2 py-1 rounded bg-blue-100 dark:bg-blue-950 text-blue-700 dark:text-blue-300 font-medium">
+                                            {plagiarismResult.totalSubmissions ?? 0} checked
                                         </span>
-                                        <span className="px-2 py-1 rounded bg-red-100 dark:bg-red-950 text-red-600 dark:text-red-400">
-                                            {plagiarismResult.flagged} flagged
+                                        <span className="px-2 py-1 rounded bg-red-100 dark:bg-red-950 text-red-600 dark:text-red-400 font-semibold">
+                                            {plagiarismResult.flaggedForReview ?? plagiarismResult.flagged ?? 0} marked for review
                                         </span>
-                                        <span className="px-2 py-1 rounded bg-green-100 dark:bg-green-950 text-green-700 dark:text-green-300">
-                                            {plagiarismResult.clean} clean
+                                        <span className="px-2 py-1 rounded bg-green-100 dark:bg-green-950 text-green-700 dark:text-green-300 font-medium">
+                                            {plagiarismResult.clean ?? 0} clean
                                         </span>
                                     </div>
                                     <div className="space-y-1.5 mt-2">
                                         {plagiarismResult.results?.map((r: any) => (
-                                            <div key={r.submissionId} className={`flex items-center justify-between p-2 rounded-lg text-sm ${r.status === 'FLAGGED'
+                                            <div key={r.submissionId} className={`flex flex-wrap items-center justify-between gap-2 p-2.5 rounded-lg text-xs ${r.needsReview || r.status === 'FLAGGED'
                                                 ? 'bg-red-50 dark:bg-red-950/20 border border-red-200 dark:border-red-800'
                                                 : 'bg-green-50 dark:bg-green-950/20 border border-green-200 dark:border-green-800'
                                                 }`}>
-                                                <span className="font-medium">{r.studentName}</span>
+                                                <div>
+                                                    <span className="font-semibold text-sm">{r.studentName}</span>
+                                                    <p className="text-[11px] text-[hsl(var(--muted-foreground))]">{r.integritySummary}</p>
+                                                </div>
                                                 <div className="flex items-center gap-2">
-                                                    <span className={`font-bold ${r.similarityScore >= 70 ? 'text-red-600' : r.similarityScore >= 40 ? 'text-amber-600' : 'text-green-600'}`}>
-                                                        {r.similarityScore}%
+                                                    <span className="px-1.5 py-0.5 rounded bg-purple-100 dark:bg-purple-950 text-purple-700 dark:text-purple-300 font-semibold">
+                                                        AI: {r.aiGeneratedScore ?? 0}%
                                                     </span>
-                                                    {r.status === 'FLAGGED' ? (
+                                                    <span className="px-1.5 py-0.5 rounded bg-amber-100 dark:bg-amber-950 text-amber-700 dark:text-amber-300 font-semibold">
+                                                        Handwriting: {r.handwritingScore ?? 0}%
+                                                    </span>
+                                                    <span className="px-1.5 py-0.5 rounded bg-blue-100 dark:bg-blue-950 text-blue-700 dark:text-blue-300 font-semibold">
+                                                        Match: {r.similarityScore ?? 0}%
+                                                    </span>
+                                                    {r.needsReview || r.status === 'FLAGGED' ? (
                                                         <AlertTriangle className="w-4 h-4 text-red-500" />
                                                     ) : (
                                                         <CheckCircle className="w-4 h-4 text-green-500" />
@@ -633,40 +750,97 @@ function AssignmentDetailView({ assignment, isStudent, onBack }: {
 
                     {/* Submissions List */}
                     <Card>
-                        <CardHeader>
+                        <CardHeader className="flex flex-row items-center justify-between gap-2 flex-wrap">
                             <CardTitle className="text-base">
-                                Submissions ({assignment.submissions?.length || 0})
+                                Submissions ({detailData.submissions?.length || 0})
                             </CardTitle>
+                            <div className="flex items-center gap-1.5 text-xs">
+                                <Button
+                                    size="sm"
+                                    variant={!filterFlaggedOnly ? 'default' : 'outline'}
+                                    onClick={() => setFilterFlaggedOnly(false)}
+                                    className="h-7 text-xs"
+                                >
+                                    All ({detailData.submissions?.length || 0})
+                                </Button>
+                                <Button
+                                    size="sm"
+                                    variant={filterFlaggedOnly ? 'destructive' : 'outline'}
+                                    onClick={() => setFilterFlaggedOnly(true)}
+                                    className="h-7 text-xs"
+                                >
+                                    <AlertTriangle className="w-3 h-3 mr-1" /> Flagged for Review ({flaggedCount})
+                                </Button>
+                            </div>
                         </CardHeader>
                         <CardContent className="space-y-3">
-                            {assignment.submissions?.length === 0 && (
-                                <p className="text-sm text-[hsl(var(--muted-foreground))]">No submissions yet</p>
+                            {displayedSubmissions.length === 0 && (
+                                <p className="text-sm text-[hsl(var(--muted-foreground))]">No submissions match the selected filter.</p>
                             )}
-                            {assignment.submissions?.map((sub: any) => (
-                                <div key={sub.id} className="border border-[hsl(var(--border))] rounded-lg p-3 space-y-2">
-                                    <div className="flex items-center justify-between">
+                            {displayedSubmissions.map((sub: any) => (
+                                <div key={sub.id} className={`border rounded-lg p-3 space-y-2 ${sub.needsReview ? 'border-red-300 dark:border-red-800 bg-red-50/30 dark:bg-red-950/10' : 'border-[hsl(var(--border))]'}`}>
+                                    <div className="flex items-center justify-between flex-wrap gap-2">
                                         <div>
-                                            <p className="font-medium text-sm">{sub.student.user.name}</p>
+                                            <p className="font-medium text-sm">
+                                                {sub.student.user.name}
+                                                {sub.student.rollNo ? <span className="text-xs text-[hsl(var(--muted-foreground))] ml-1.5">({sub.student.rollNo})</span> : null}
+                                            </p>
                                             <p className="text-xs text-[hsl(var(--muted-foreground))]">
                                                 Submitted {new Date(sub.submittedAt).toLocaleString()}
                                             </p>
                                         </div>
-                                        <div className="flex items-center gap-2">
+                                        <div className="flex items-center gap-1.5 flex-wrap">
                                             <StatusBadge status={sub.status} />
+                                            {sub.needsReview && (
+                                                <span className="text-[11px] font-bold px-2 py-0.5 rounded bg-red-600 text-white flex items-center gap-1">
+                                                    <AlertTriangle className="w-3 h-3" /> REVIEW REQUIRED
+                                                </span>
+                                            )}
+                                            {sub.aiGeneratedScore != null && (
+                                                <span className={`text-xs font-bold px-1.5 py-0.5 rounded ${sub.aiGeneratedScore >= 55 ? 'bg-purple-100 text-purple-700 dark:bg-purple-950 dark:text-purple-300' : 'bg-gray-100 text-gray-600 dark:bg-gray-800 dark:text-gray-300'}`}>
+                                                    AI: {Math.round(sub.aiGeneratedScore)}%
+                                                </span>
+                                            )}
+                                            {sub.handwritingScore != null && sub.handwritingScore > 0 && (
+                                                <span className={`text-xs font-bold px-1.5 py-0.5 rounded ${sub.handwritingScore >= 65 ? 'bg-red-100 text-red-700 dark:bg-red-950 dark:text-red-300' : 'bg-amber-100 text-amber-700 dark:bg-amber-950 dark:text-amber-300'}`}>
+                                                    Handwriting: {Math.round(sub.handwritingScore)}%
+                                                </span>
+                                            )}
                                             {sub.similarityScore != null && (
-                                                <span className={`text-xs font-bold px-1.5 py-0.5 rounded ${sub.similarityScore >= 70 ? 'bg-red-100 text-red-700 dark:bg-red-950 dark:text-red-300' :
+                                                <span className={`text-xs font-bold px-1.5 py-0.5 rounded ${sub.similarityScore >= 60 ? 'bg-red-100 text-red-700 dark:bg-red-950 dark:text-red-300' :
                                                     sub.similarityScore >= 40 ? 'bg-amber-100 text-amber-700 dark:bg-amber-950 dark:text-amber-300' :
                                                         'bg-green-100 text-green-700 dark:bg-green-950 dark:text-green-300'
                                                     }`}>
-                                                    {sub.similarityScore}%
+                                                    Similarity: {Math.round(sub.similarityScore)}%
                                                 </span>
                                             )}
                                         </div>
                                     </div>
 
-                                    <div className="p-2 rounded bg-[hsl(var(--accent))] text-sm whitespace-pre-wrap max-h-40 overflow-y-auto">
-                                        {sub.content}
+                                    {sub.integritySummary && (
+                                        <div className={`p-2 rounded text-xs font-medium ${sub.needsReview ? 'bg-red-100/80 dark:bg-red-950/40 text-red-800 dark:text-red-200' : 'bg-emerald-50 dark:bg-emerald-950/30 text-emerald-700 dark:text-emerald-300'}`}>
+                                            {sub.integritySummary}
+                                        </div>
+                                    )}
+
+                                    <div className="flex items-center gap-3 flex-wrap">
+                                        {sub.fileUrl && (
+                                            <a
+                                                href={resolvePdfUrl(sub.fileUrl)}
+                                                target="_blank"
+                                                rel="noopener noreferrer"
+                                                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded bg-blue-50 dark:bg-blue-950/40 text-blue-700 dark:text-blue-300 text-xs font-semibold hover:bg-blue-100"
+                                            >
+                                                <FileText className="w-3.5 h-3.5" /> Open Submitted PDF
+                                            </a>
+                                        )}
                                     </div>
+
+                                    {sub.content && (
+                                        <div className="p-2 rounded bg-[hsl(var(--accent))] text-xs whitespace-pre-wrap max-h-32 overflow-y-auto">
+                                            {sub.content}
+                                        </div>
+                                    )}
 
                                     {sub.vPointsAwarded > 0 && (
                                         <p className="text-xs text-amber-600 flex items-center gap-1">
@@ -685,25 +859,25 @@ function AssignmentDetailView({ assignment, isStudent, onBack }: {
                                                         onChange={e => setReviewRemarks(e.target.value)}
                                                     />
                                                     <Input
-                                                        placeholder={`V-Points (max ${assignment.maxPoints})`}
+                                                        placeholder={`V-Points (max ${detailData.maxPoints})`}
                                                         type="number"
                                                         value={reviewPoints}
                                                         onChange={e => setReviewPoints(e.target.value)}
-                                                        max={assignment.maxPoints}
+                                                        max={detailData.maxPoints}
                                                     />
                                                     <div className="flex gap-2">
                                                         <Button size="sm" className="flex-1 bg-green-600 hover:bg-green-700" onClick={() => reviewSubmission(sub.id, 'VERIFIED')}>
-                                                            <CheckCircle className="w-3.5 h-3.5 mr-1" /> Verify & Award
+                                                            <CheckCircle className="w-3.5 h-3.5 mr-1" /> Verify &amp; Award
                                                         </Button>
                                                         <Button size="sm" variant="destructive" className="flex-1" onClick={() => reviewSubmission(sub.id, 'FLAGGED')}>
-                                                            <XCircle className="w-3.5 h-3.5 mr-1" /> Flag
+                                                            <XCircle className="w-3.5 h-3.5 mr-1" /> Keep Flagged
                                                         </Button>
                                                         <Button size="sm" variant="ghost" onClick={() => setReviewingId(null)}>Cancel</Button>
                                                     </div>
                                                 </motion.div>
                                             ) : (
                                                 <Button size="sm" variant="outline" onClick={() => setReviewingId(sub.id)} className="mt-1">
-                                                    <Eye className="w-3.5 h-3.5 mr-1" /> Review
+                                                    <Eye className="w-3.5 h-3.5 mr-1" /> Review Submission
                                                 </Button>
                                             )}
                                         </div>

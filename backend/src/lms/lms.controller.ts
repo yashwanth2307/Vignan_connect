@@ -6,7 +6,14 @@ import {
   Param,
   UseGuards,
   Req,
+  UseInterceptors,
+  UploadedFile,
+  BadRequestException,
 } from '@nestjs/common';
+import { FileInterceptor } from '@nestjs/platform-express';
+import { diskStorage } from 'multer';
+import { extname } from 'path';
+import * as fs from 'fs';
 import { ApiTags, ApiBearerAuth, ApiOperation } from '@nestjs/swagger';
 import { LmsService } from './lms.service';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
@@ -22,12 +29,14 @@ export class LmsController {
   constructor(private readonly service: LmsService) {}
 
   @Get('courses')
+  @Roles(UserRole.FACULTY, UserRole.HOD, UserRole.STUDENT)
   @ApiOperation({ summary: 'Get courses for current user role' })
   getCourses(@Req() req: any) {
     return this.service.getCourses(req.user.sub, req.user.role);
   }
 
   @Get('courses/:id')
+  @Roles(UserRole.FACULTY, UserRole.HOD, UserRole.STUDENT)
   @ApiOperation({ summary: 'Get course details with materials, assignments, quizzes' })
   getCourseDetails(@Param('id') id: string) {
     return this.service.getCourseDetails(id);
@@ -41,7 +50,7 @@ export class LmsController {
   }
 
   @Post('courses/:id/materials')
-  @Roles(UserRole.FACULTY, UserRole.HOD, UserRole.ADMIN)
+  @Roles(UserRole.FACULTY, UserRole.HOD)
   @ApiOperation({ summary: 'Upload course material' })
   createMaterial(
     @Param('id') id: string,
@@ -51,8 +60,52 @@ export class LmsController {
     return this.service.createMaterial(req.user.sub, id, body);
   }
 
+  @Post('courses/:id/materials/upload')
+  @Roles(UserRole.FACULTY, UserRole.HOD)
+  @UseInterceptors(
+    FileInterceptor('file', {
+      storage: diskStorage({
+        destination: (_req, _file, cb) => {
+          const dir = './uploads/materials';
+          if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
+          cb(null, dir);
+        },
+        filename: (_req, file, cb) => {
+          const uniqueSuffix = Date.now() + '-' + Math.round(Math.random() * 1e9);
+          cb(null, `${uniqueSuffix}${extname(file.originalname)}`);
+        },
+      }),
+      fileFilter: (_req, file, cb) => {
+        if (
+          file.mimetype === 'application/pdf' ||
+          file.originalname.toLowerCase().endsWith('.pdf') ||
+          file.mimetype.startsWith('application/vnd.')
+        ) {
+          cb(null, true);
+        } else {
+          cb(new BadRequestException('Only PDF or presentation files are allowed for course materials!'), false);
+        }
+      },
+      limits: { fileSize: 25 * 1024 * 1024 },
+    }),
+  )
+  @ApiOperation({ summary: 'Upload PDF course material file' })
+  uploadMaterialFile(
+    @Param('id') id: string,
+    @Body() body: { title?: string },
+    @UploadedFile() file: Express.Multer.File,
+    @Req() req: any,
+  ) {
+    if (!file) {
+      throw new BadRequestException('Please attach a PDF material file');
+    }
+    const fileUrl = `/uploads/materials/${file.filename}`;
+    const title = body?.title?.trim() || file.originalname.replace(/\.pdf$/i, '');
+    return this.service.createMaterial(req.user.sub, id, { title, fileUrl });
+  }
+
   @Post('courses/:id/question-banks')
-  @Roles(UserRole.FACULTY, UserRole.HOD, UserRole.ADMIN)
+  @Roles(UserRole.FACULTY, UserRole.HOD)
   @ApiOperation({ summary: 'Create question bank' })
   createQuestionBank(
     @Param('id') id: string,
@@ -63,7 +116,7 @@ export class LmsController {
   }
 
   @Post('question-banks/:id/questions')
-  @Roles(UserRole.FACULTY, UserRole.HOD, UserRole.ADMIN)
+  @Roles(UserRole.FACULTY, UserRole.HOD)
   @ApiOperation({ summary: 'Add question to question bank' })
   addQuestion(
     @Param('id') id: string,
@@ -80,7 +133,7 @@ export class LmsController {
   }
 
   @Post('courses/:id/quizzes')
-  @Roles(UserRole.FACULTY, UserRole.HOD, UserRole.ADMIN)
+  @Roles(UserRole.FACULTY, UserRole.HOD)
   @ApiOperation({ summary: 'Create quiz' })
   createQuiz(
     @Param('id') id: string,
@@ -107,7 +160,7 @@ export class LmsController {
   }
 
   @Post('submissions/:id/grade')
-  @Roles(UserRole.FACULTY, UserRole.HOD, UserRole.ADMIN)
+  @Roles(UserRole.FACULTY, UserRole.HOD)
   @ApiOperation({ summary: 'Grade assignment submission' })
   gradeSubmission(
     @Param('id') id: string,
@@ -118,7 +171,7 @@ export class LmsController {
   }
 
   @Get('courses/:id/analytics')
-  @Roles(UserRole.FACULTY, UserRole.HOD, UserRole.ADMIN)
+  @Roles(UserRole.FACULTY, UserRole.HOD)
   @ApiOperation({ summary: 'Get course progress and quiz analytics' })
   getAnalytics(@Param('id') id: string) {
     return this.service.getCourseAnalytics(id);
