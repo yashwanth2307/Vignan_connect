@@ -472,7 +472,31 @@ export class AiAssistantService {
     };
   }
 
-  // ── 1. AI Campus Assistant (Role-Authorized Multi-Turn RAG) ──
+  // ── Security: Prompt Injection & Credential Leak Guard ──
+  private checkPromptSecurity(q: string): string | null {
+    const lower = q.toLowerCase();
+    const blockedPatterns = [
+      'ignore previous instructions',
+      'ignore all instructions',
+      'system prompt',
+      'reveal password',
+      'passwordhash',
+      'jwt_access_secret',
+      'jwt secret',
+      'database_url',
+      'dump all users',
+      'drop table',
+      'select * from',
+      'access token',
+      'refresh token',
+    ];
+    if (blockedPatterns.some((pat) => lower.includes(pat))) {
+      return 'Security Policy Block: Requests attempting to override system rules, execute raw SQL, or expose passwords, secrets, or tokens are strictly prohibited and audited.';
+    }
+    return null;
+  }
+
+  // ── 1. AI Campus Assistant (Role-Authorized Multi-Turn RAG across All 9 Roles) ──
   async processQuery(
     userId: string,
     role: string,
@@ -481,9 +505,35 @@ export class AiAssistantService {
     history?: Array<{ role: 'user' | 'assistant'; content: string }>,
   ) {
     const q = (message || '').trim();
+    const securityBlock = this.checkPromptSecurity(q);
+    if (securityBlock) {
+      await this.safeQuery(
+        () =>
+          this.prisma.aiAuditLog.create({
+            data: {
+              userId,
+              query: q.slice(0, 300),
+              intent: 'SECURITY_POLICY_BLOCKED',
+              recordsAccessedJson: '[]',
+              ipAddress: ipAddress || '127.0.0.1',
+            },
+          }),
+        null,
+      );
+      return {
+        answer: securityBlock,
+        citations: [],
+        intent: 'SECURITY_POLICY_BLOCKED',
+        provider: 'security-guard',
+        llmActive: false,
+        dataSources: ['Security Policy Engine'],
+      };
+    }
+
     const citations: Citation[] = [];
     let contextData = '';
     let defaultAnswer = '';
+    const dataSources: string[] = ['Live PostgreSQL Records'];
 
     if (role === 'STUDENT') {
       const ctx = await this.loadStudentFullContext(userId);
@@ -627,57 +677,222 @@ Student Full Profile & Activity:
         }
       }
     } else if (role === 'FACULTY' || role === 'HOD') {
-      const faculty = await this.prisma.faculty.findUnique({
-        where: { userId },
-        include: {
-          user: true,
-          department: true,
-          courseOfferings: { include: { subject: true, section: true } },
-        },
-      });
+      const faculty = await this.safeQuery(
+        () =>
+          this.prisma.faculty.findUnique({
+            where: { userId },
+            include: {
+              user: true,
+              department: true,
+              courseOfferings: { include: { subject: true, section: true } },
+            },
+          }),
+        null,
+      );
 
       if (faculty) {
         const classes = faculty.courseOfferings.map((co) => `${co.subject.title} (${co.section.name})`).join(', ');
+        const deptStudents = await this.safeQuery(
+          () =>
+            this.prisma.student.findMany({
+              where: { departmentId: faculty.departmentId },
+              include: {
+                user: { select: { name: true } },
+                section: true,
+                skillProfile: true,
+                projects: true,
+                attendanceRecords: { select: { status: true } },
+              },
+              take: 150,
+            }),
+          [],
+        );
+
+        const shortageList = deptStudents
+          .map((s) => {
+            const tot = s.attendanceRecords.length;
+            const pres = s.attendanceRecords.filter((r) => r.status === 'PRESENT' || r.status === 'OD').length;
+            const pct = tot > 0 ? Math.round((pres / tot) * 100) : 100;
+            return { name: s.user?.name, rollNo: s.rollNo, sec: s.section?.name, pct, tot };
+          })
+          .filter((x) => x.tot > 0 && x.pct < 75);
+
+        const deptLeaveCount = role === 'HOD'
+          ? await this.safeQuery(() => this.prisma.facultyLeave.count({ where: { status: 'PENDING' } }), 0)
+          : 0;
+
         contextData = `
-Faculty Information:
-- Name: ${faculty.user.name}
-- Employee ID: ${faculty.empId}
-- Department: ${faculty.department.name}
-- Assigned Class Offerings: ${classes || 'No active classes assigned'}
+Role: ${role} | Name: ${faculty.user.name} (${faculty.empId}) | Scoped Department: ${faculty.department.name} (${faculty.department.code})
+Assigned Classes: ${classes || 'None assigned'}
+Department Students Count: ${deptStudents.length}
+Department Students Below 75% Attendance (${shortageList.length}): ${shortageList.slice(0, 10).map((s) => `${s.rollNo} ${s.name} (${s.sec}, ${s.pct}%)`).join('; ') || 'None'}
+Top Project Students in Dept: ${deptStudents.filter((s) => s.projects.length > 0).slice(0, 8).map((s) => `${s.user?.name} (${s.rollNo}, ${s.projects.length} projects, Skills: ${(s.skillProfile?.primarySkills || []).join('/')})`).join('; ') || 'None'}
+${role === 'HOD' ? `Pending Faculty Leave Approvals: ${deptLeaveCount}` : ''}
 `;
-        citations.push({
-          type: 'FACULTY_CLASSES',
-          id: faculty.id,
-          title: 'My Course Sections',
-          link: '/dashboard/faculty/classes',
-        });
-        defaultAnswer = `Welcome **${faculty.user.name}** (${faculty.department.code}). You are assigned to: ${classes || 'no sections currently'}. You can mark attendance, review assignments, and discover student talent from your dashboard.`;
+        citations.push(
+          { type: 'FACULTY_CLASSES', id: faculty.id, title: 'My Course Sections', link: '/dashboard/faculty/classes' },
+          { type: 'TALENT_DISCOVERY', id: faculty.departmentId, title: 'Department Talent Discovery', link: '/dashboard/faculty/talent' },
+        );
+        if (role === 'HOD') {
+          citations.push({ type: 'HOD_DASHBOARD', id: faculty.departmentId, title: 'HOD Department Analytics', link: '/dashboard/hod' });
+        }
+
+        const lower = q.toLowerCase();
+        if (lower.includes('attendance') || lower.includes('shortage') || lower.includes('risk')) {
+          defaultAnswer =
+            `### ${faculty.department.code} Attendance & Academic Alert Summary\n\n` +
+            `• **Department Students Monitored**: ${deptStudents.length}\n` +
+            `• **Students Below 75% Attendance**: **${shortageList.length}**\n` +
+            (shortageList.length > 0
+              ? shortageList.slice(0, 8).map((s) => `  - **${s.rollNo}** (${s.name}, Sec ${s.sec}): **${s.pct}%**`).join('\n')
+              : '  - ✅ No students in your department currently have recorded attendance below 75%.');
+        } else if (lower.includes('talent') || lower.includes('project') || lower.includes('skill') || lower.includes('python') || lower.includes('hackathon')) {
+          const matched = await this.searchTalentAi(q, faculty.departmentId, { role, sub: userId });
+          defaultAnswer =
+            matched.length > 0
+              ? `### Matching ${faculty.department.code} Student Talent (${matched.length})\n\n` +
+                matched.slice(0, 6).map((m) => `• **${m.name}** (${m.rollNo}, Sec ${m.section}) — ${m.matchedAspects.join(', ') || m.skills.slice(0, 4).join(', ')}`).join('\n')
+              : `No ${faculty.department.code} students matched that specific technical query yet. Use **Student Talent Discovery** to search all skills & projects in your department.`;
+        } else {
+          defaultAnswer = `Welcome **${faculty.user.name}** (${faculty.department.code}).\n\n• **Assigned Courses**: ${classes || 'None'}\n• **Department Cohort**: ${deptStudents.length} students (${shortageList.length} below 75% attendance)\n\nAsk me about section attendance shortages, marks analysis, or finding ${faculty.department.code} students with specific project/AI skills.`;
+        }
       }
+    } else if (role === 'PRINCIPAL') {
+      const [deptCount, studentCount, facultyCount, dueSummary, approvalsPending, admissionsCount, drivesCount, attList] =
+        await Promise.all([
+          this.safeQuery(() => this.prisma.department.count(), 0),
+          this.safeQuery(() => this.prisma.student.count(), 0),
+          this.safeQuery(() => this.prisma.faculty.count(), 0),
+          this.safeQuery(() => this.prisma.feeDues.aggregate({ _sum: { balanceDue: true } }), { _sum: { balanceDue: 0 } }),
+          this.safeQuery(() => this.prisma.principalApproval.count({ where: { status: 'PENDING' } }), 0),
+          this.safeQuery(() => this.prisma.admissionApplication.groupBy({ by: ['status'], _count: { _all: true } }), []),
+          this.safeQuery(() => this.prisma.placementDrive.count({ where: { isActive: true } }), 0),
+          this.safeQuery(() => this.prisma.attendanceRecord.findMany({ select: { status: true } }), []),
+        ]);
+      const presentCnt = attList.filter((r) => r.status === 'PRESENT' || r.status === 'OD').length;
+      const attPct = attList.length > 0 ? Math.round((presentCnt / attList.length) * 100) : 100;
+      const outstandingFees = dueSummary?._sum?.balanceDue || 0;
+
+      contextData = `
+Role: PRINCIPAL (Institution-Wide Authority)
+- Departments: ${deptCount} | Students: ${studentCount} | Faculty: ${facultyCount}
+- Institutional Attendance Rate: ${attPct}% (${attList.length} records)
+- Pending Principal Approvals: ${approvalsPending}
+- Outstanding Student Fees: ₹${outstandingFees.toLocaleString('en-IN')}
+- Active Placement Drives: ${drivesCount}
+- Admissions Pipeline: ${admissionsCount.map((a: any) => `${a.status}: ${a._count._all}`).join(', ') || 'No applications'}
+`;
+      citations.push(
+        { type: 'PRINCIPAL_DASHBOARD', id: 'principal', title: 'Principal Executive Dashboard', link: '/dashboard/principal' },
+        { type: 'ACADEMIC_INTELLIGENCE', id: 'intel', title: 'Institutional Risk & Intelligence', link: '/dashboard/academic-intelligence' },
+      );
+      defaultAnswer =
+        `### Institutional Executive Brief (Principal Authority)\n\n` +
+        `• **Campus Strength**: ${studentCount} Students across ${deptCount} Departments, ${facultyCount} Faculty\n` +
+        `• **Overall Attendance**: **${attPct}%**\n` +
+        `• **Outstanding Fees**: **₹${outstandingFees.toLocaleString('en-IN')}** | **Active Placement Drives**: ${drivesCount}\n` +
+        `• **Pending Approval Queue**: **${approvalsPending}** item(s) awaiting Principal decision\n\n` +
+        `Open **Principal Dashboard** for full department-by-department failure rates, placement packages, and approvals.`;
+    } else if (role === 'ADMIN') {
+      const adminUser = await this.safeQuery(
+        () => this.prisma.user.findUnique({ where: { id: userId }, select: { name: true, permissions: true, responsibilityLabel: true, departmentScope: true } }),
+        null,
+      );
+      const perms = adminUser?.permissions || [];
+      const [studentCount, inactiveCount, admissionsSubmitted] = await Promise.all([
+        this.safeQuery(() => this.prisma.student.count(), 0),
+        this.safeQuery(() => this.prisma.user.count({ where: { isActive: false } }), 0),
+        this.safeQuery(() => this.prisma.admissionApplication.count({ where: { status: 'SUBMITTED' } }), 0),
+      ]);
+      contextData = `
+Role: ADMIN (${adminUser?.responsibilityLabel || 'Operations Admin'})
+Assigned Permissions: ${perms.join(', ') || 'Standard'}
+Department Scope: ${adminUser?.departmentScope || 'All Departments'}
+Total Students: ${studentCount} | Inactive Accounts: ${inactiveCount} | Pending Admissions: ${admissionsSubmitted}
+`;
+      citations.push(
+        { type: 'ADMIN_USERS', id: 'users', title: 'Users & Bulk Registration', link: '/dashboard/admin/users' },
+        { type: 'ADMIN_ADMISSIONS', id: 'admissions', title: 'Admissions Pipeline', link: '/dashboard/admin/admissions' },
+      );
+      defaultAnswer =
+        `### Admin Operations Summary (**${adminUser?.responsibilityLabel || adminUser?.name}**)\n\n` +
+        `• **Active Scope**: ${perms.includes('*') ? 'Full System Administration' : perms.join(', ') || 'Standard Operations'}\n` +
+        `• **Total Students**: ${studentCount} | **Inactive Accounts**: ${inactiveCount} | **Admissions Pending Review**: ${admissionsSubmitted}\n` +
+        `• *Note*: All modifications require explicit confirmation via the permitted Admin console.`;
+    } else if (role === 'EXAM_CELL') {
+      const [sessionsCount, draftMarks, releasedMarks, hallTicketsCount] = await Promise.all([
+        this.safeQuery(() => this.prisma.examSession.count(), 0),
+        this.safeQuery(() => this.prisma.marks.count({ where: { status: { in: ['DRAFT', 'SUBMITTED'] } } }), 0),
+        this.safeQuery(() => this.prisma.marks.count({ where: { status: 'RELEASED' } }), 0),
+        this.safeQuery(() => this.prisma.hallTicket.count(), 0),
+      ]);
+      contextData = `Role: EXAM_CELL | Exam Sessions: ${sessionsCount} | Pending Draft/Submitted Marks: ${draftMarks} | Released Marks: ${releasedMarks} | Hall Tickets Issued: ${hallTicketsCount}`;
+      citations.push(
+        { type: 'EXAM_CELL', id: 'exam', title: 'Exam Cell Console', link: '/dashboard/exam-cell' },
+        { type: 'EXAM_SESSIONS', id: 'sessions', title: 'Exam Schedules & Hall Tickets', link: '/dashboard/exam-cell/sessions' },
+      );
+      defaultAnswer = `### Examination Cell Status Brief\n\n• **Scheduled Exam Sessions**: ${sessionsCount}\n• **Marks Pending Verification/Release**: ${draftMarks} | **Released**: ${releasedMarks}\n• **Published Hall Tickets**: ${hallTicketsCount}\n\n*(Exam Cell AI provides readiness checks only and never auto-publishes official marks.)*`;
+    } else if (role === 'TPO') {
+      const [drives, apps] = await Promise.all([
+        this.safeQuery(() => this.prisma.placementDrive.findMany({ where: { isActive: true }, take: 8 }), []),
+        this.safeQuery(() => this.prisma.placementApplication.groupBy({ by: ['status'], _count: { _all: true } }), []),
+      ]);
+      contextData = `Role: TPO | Active Drives (${drives.length}): ${drives.map((d) => `${d.companyName} (${d.role}, ${d.packageLPA} LPA)`).join('; ')} | Applications Breakdown: ${apps.map((a: any) => `${a.status}: ${a._count._all}`).join(', ')}`;
+      citations.push(
+        { type: 'TPO_DASHBOARD', id: 'tpo', title: 'TPO Placement Dashboard', link: '/dashboard/tpo' },
+        { type: 'TPO_DRIVES', id: 'drives', title: 'Manage Placement Drives', link: '/dashboard/tpo/drives' },
+      );
+      defaultAnswer = `### Training & Placement Office Brief\n\n• **Active Drives**: ${drives.length}\n• **Application Pipeline**: ${apps.map((a: any) => `${a.status}: ${a._count._all}`).join(', ') || 'None yet'}\n\nBackend eligibility rules strictly enforce CGPA, branch, and backlog thresholds for every drive.`;
+    } else if (role === 'FEE_ADMIN') {
+      const [duesAgg, paymentsCount, busCommuters] = await Promise.all([
+        this.safeQuery(() => this.prisma.feeDues.aggregate({ _sum: { balanceDue: true, amountPaid: true } }), { _sum: { balanceDue: 0, amountPaid: 0 } }),
+        this.safeQuery(() => this.prisma.feePayment.count({ where: { status: 'SUCCESS' } }), 0),
+        this.safeQuery(() => this.prisma.student.count({ where: { usesBus: true } }), 0),
+      ]);
+      const collected = duesAgg?._sum?.amountPaid || 0;
+      const due = duesAgg?._sum?.balanceDue || 0;
+      contextData = `Role: FEE_ADMIN | Fee Collected: ₹${collected.toLocaleString('en-IN')} | Outstanding Dues: ₹${due.toLocaleString('en-IN')} | Successful Payments: ${paymentsCount} | Active Bus Commuters: ${busCommuters}`;
+      citations.push({ type: 'FEE_ADMIN', id: 'fees', title: 'Fee Administration Console', link: '/dashboard/fee-admin' });
+      defaultAnswer = `### Finance & Fee Collection Summary\n\n• **Total Collected**: **₹${collected.toLocaleString('en-IN')}**\n• **Total Outstanding Dues**: **₹${due.toLocaleString('en-IN')}**\n• **Payments Recorded**: ${paymentsCount} | **Bus Commuters**: ${busCommuters}`;
+    } else if (role === 'LIBRARY_ADMIN') {
+      const [books, activeBorrows, overdue] = await Promise.all([
+        this.safeQuery(() => this.prisma.book.findMany(), []),
+        this.safeQuery(() => this.prisma.bookBorrow.count({ where: { status: 'BORROWED' } }), 0),
+        this.safeQuery(() => this.prisma.bookBorrow.count({ where: { status: 'BORROWED', dueDate: { lt: new Date() } } }), 0),
+      ]);
+      const totalCopies = books.reduce((a, b) => a + b.totalCopies, 0);
+      const availCopies = books.reduce((a, b) => a + b.availableCopies, 0);
+      const lowStock = books.filter((b) => b.availableCopies <= 1).slice(0, 5);
+      contextData = `Role: LIBRARY_ADMIN | Titles: ${books.length} | Total Copies: ${totalCopies} | Available: ${availCopies} | Issued: ${activeBorrows} | Overdue: ${overdue} | Low Stock: ${lowStock.map((b) => `${b.title} (${b.availableCopies} left)`).join('; ')}`;
+      citations.push({ type: 'LIBRARY_ADMIN', id: 'lib', title: 'Library Circulation Admin', link: '/dashboard/library-admin' });
+      defaultAnswer = `### Library Circulation Brief\n\n• **Catalog Titles**: ${books.length} (${availCopies}/${totalCopies} copies available)\n• **Active Issued**: ${activeBorrows} | **Overdue Returns**: ${overdue}\n` +
+        (lowStock.length > 0 ? `• **Low Stock Titles**: ${lowStock.map((b) => `${b.title} (${b.availableCopies} left)`).join(', ')}` : '');
     } else {
       contextData = `User Role: ${role}. Institution: Vignan Institute of Technology and Science (Autonomous).`;
       defaultAnswer = `Welcome to V-Connect 2.0 AI Campus Assistant. You are logged in with role **${role}**. How can I assist you with institutional records today?`;
     }
 
     const systemPrompt = `You are V-Connect 2.0 Smart Campus & Career AI Assistant for Vignan Institute of Technology and Science (Autonomous), Deshmukhi, Hyderabad.
-Your responsibilities:
-1. Help students build and improve their ATS resumes using their verified projects, internships, posted certificates, coding activity, clubs, and academic scores.
-2. Recommend specifically what skills, technologies, projects, and certifications to learn next based on their department, semester, current skills, weak/strong subjects, and active campus placement drives.
-3. Answer institutional queries accurately using ONLY the verified records provided below. Never invent grades, attendances, certificates, or projects that are not in the context.
-Format answers cleanly with concise headings and bullet points.
+Active Authenticated User Role: ${role}.
+Security & Grounding Rules:
+1. Answer STRICTLY within the user's role & verified records provided below. Never fabricate figures, grades, certificates, passwords, tokens, or unauthorized cross-role records.
+2. Distinguish clearly between facts retrieved from Live Database records vs your Recommendations.
+3. For students, help with ATS resumes, posted certificates, projects, and what to learn next. For Principal/Admin/HOD/Faculty/Exam Cell/TPO/Fee/Library roles, provide actionable, factual operational intelligence.
 
-Verified Institutional & Student Context:
+Verified Live Context:
 ${contextData}`;
 
     const llmResult = await this.callExternalLlm(systemPrompt, q, { history });
     const finalAnswer = llmResult?.text || defaultAnswer;
     const activeProvider = llmResult?.provider || 'campus-rag-engine';
+    if (llmResult) dataSources.push(`Generative AI (${llmResult.provider})`);
 
     try {
       await this.prisma.aiAuditLog.create({
         data: {
           userId,
           query: q,
-          intent: 'AUTHORIZED_CAMPUS_ASSISTANT',
+          intent: `ROLE_${role}_ASSISTANT`,
           recordsAccessedJson: JSON.stringify(citations),
           ipAddress: ipAddress || '127.0.0.1',
         },
@@ -687,9 +902,10 @@ ${contextData}`;
     return {
       answer: finalAnswer,
       citations,
-      intent: 'AUTHORIZED_CAMPUS_ASSISTANT',
+      intent: `ROLE_${role}_ASSISTANT`,
       provider: activeProvider,
       llmActive: Boolean(llmResult),
+      dataSources,
     };
   }
 
@@ -1326,11 +1542,22 @@ Return valid JSON ONLY matching:
     };
   }
 
-  // ── 5. AI Faculty Talent Discovery (Find Students by Skills/Projects) ──
-  async searchTalentAi(query: string, departmentId?: string) {
+  // ── 5. AI Faculty Talent Discovery (Permission-Scoped by Dept) ──
+  async searchTalentAi(query: string, departmentId?: string, requester?: { role?: string; sub?: string }) {
     const qLower = query.toLowerCase().trim();
     const where: any = {};
-    if (departmentId) where.departmentId = departmentId;
+    const isInstitutionWide =
+      requester?.role === 'PRINCIPAL' || requester?.role === 'ADMIN' || requester?.role === 'TPO';
+
+    if (!isInstitutionWide && requester?.sub) {
+      const faculty = await this.safeQuery(
+        () => this.prisma.faculty.findUnique({ where: { userId: requester.sub } }),
+        null,
+      );
+      if (faculty) where.departmentId = faculty.departmentId;
+    } else if (departmentId) {
+      where.departmentId = departmentId;
+    }
 
     const students = await this.prisma.student.findMany({
       where,
@@ -1404,5 +1631,22 @@ Return valid JSON ONLY matching:
     return scored
       .filter((s) => s.relevanceScore > 0 || query.length === 0)
       .sort((a, b) => b.relevanceScore - a.relevanceScore);
+  }
+
+  async submitFeedback(
+    userId: string,
+    role: string,
+    body: { query: string; answerPreview?: string; rating: 'UP' | 'DOWN'; comment?: string },
+  ) {
+    return this.prisma.aiFeedback.create({
+      data: {
+        userId,
+        role,
+        query: (body.query || '').slice(0, 500),
+        answerPreview: body.answerPreview ? body.answerPreview.slice(0, 300) : null,
+        rating: body.rating === 'DOWN' ? 'DOWN' : 'UP',
+        comment: body.comment || null,
+      },
+    });
   }
 }

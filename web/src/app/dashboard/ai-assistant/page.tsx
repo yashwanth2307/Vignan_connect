@@ -10,7 +10,7 @@ import { Badge } from '@/components/ui/badge';
 import {
   Bot, Send, Sparkles, ExternalLink, ShieldCheck, ArrowRight, User,
   FileText, Download, Compass, CheckCircle2, AlertCircle, BookOpen,
-  Briefcase, Award, Code2, Loader2, RefreshCw, Edit3, Eye, KeyRound
+  Briefcase, Award, Code2, Loader2, RefreshCw, Edit3, Eye, KeyRound, ThumbsUp, ThumbsDown
 } from 'lucide-react';
 import api from '@/lib/api';
 import { useAuth } from '@/contexts/auth-context';
@@ -27,20 +27,55 @@ interface Message {
   citations?: Array<{ type: string; id: string; title: string; link: string }>;
   timestamp: string;
   provider?: string;
+  dataSources?: string[];
+  queryText?: string;
+  feedback?: 'UP' | 'DOWN';
 }
 
-const STUDENT_PROMPTS = [
-  'Build my ATS resume from my profile, activity & certificates',
-  'What skills & courses should I learn next based on my profile?',
-  'Review my posted certificates and suggest next certifications',
-  'What is my overall attendance percentage and fee status?',
-  'What are my published internal & semester marks?',
-];
-
-const STAFF_PROMPTS = [
-  'What classes or sections am I assigned to?',
-  'Show campus overview and faculty guidelines',
-];
+const ROLE_PROMPTS: Record<string, string[]> = {
+  STUDENT: [
+    'Build my ATS resume from my profile, activity & certificates',
+    'What skills & courses should I learn next based on my profile?',
+    'Review my posted certificates and suggest next certifications',
+    'What is my overall attendance percentage and fee status?',
+    'What are my published internal & semester marks?',
+  ],
+  PRINCIPAL: [
+    'How is the college performing overall across departments this semester?',
+    'Which departments have attendance shortages or require academic attention?',
+    'Summarize active placement drives and outstanding fee statistics',
+    'How many approval requests are pending Principal review?',
+  ],
+  ADMIN: [
+    'Show my assigned admin permissions and operational scope',
+    'How many inactive accounts and pending admission applications exist?',
+    'Summarize student strength and bulk import validation checklist',
+  ],
+  HOD: [
+    'Which sections or students in my department have attendance shortages?',
+    'Find students with Python, AI, or web development projects in my department',
+    'Summarize pending faculty leaves and department overview',
+  ],
+  FACULTY: [
+    'What classes am I assigned to and how is attendance looking?',
+    'Find students in my department with React, Python, or hackathon experience',
+    'Which students in my department have attendance below 75%?',
+  ],
+  EXAM_CELL: [
+    'Summarize pending marks verification, released results, and hall tickets',
+    'Check examination readiness across active exam sessions',
+  ],
+  TPO: [
+    'Summarize active placement drives and student application pipeline',
+    'How do backend CGPA, branch, and backlog rules protect drive eligibility?',
+  ],
+  FEE_ADMIN: [
+    'Summarize total fee collected, outstanding dues, and bus commuters',
+  ],
+  LIBRARY_ADMIN: [
+    'Show library book availability, issued copies, overdue count, and low stock',
+  ],
+};
 
 function AiAssistantWorkspace() {
   const { user } = useAuth();
@@ -128,6 +163,8 @@ function AiAssistantWorkspace() {
         content: res.answer,
         citations: res.citations,
         provider: res.provider,
+        dataSources: res.dataSources,
+        queryText: text,
         timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
       };
       setMessages((prev) => [...prev, assistantMsg]);
@@ -136,13 +173,27 @@ function AiAssistantWorkspace() {
         ...prev,
         {
           role: 'assistant',
-          content: 'I encountered an error retrieving institutional records. Please try again in a moment.',
+          content: 'I encountered an error retrieving institutional records. Click retry or try again in a moment.',
+          queryText: text,
           timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
         },
       ]);
     } finally {
       setChatLoading(false);
     }
+  };
+
+  const handleFeedback = async (idx: number, rating: 'UP' | 'DOWN') => {
+    const target = messages[idx];
+    if (!target) return;
+    setMessages((prev) => prev.map((m, i) => (i === idx ? { ...m, feedback: rating } : m)));
+    try {
+      await api.post('/ai-assistant/feedback', {
+        query: target.queryText || 'Campus AI Query',
+        answerPreview: target.content.slice(0, 200),
+        rating,
+      });
+    } catch {}
   };
 
   const handleGenerateResume = async () => {
@@ -176,7 +227,7 @@ function AiAssistantWorkspace() {
     }
   };
 
-  const prompts = isStudent ? STUDENT_PROMPTS : STAFF_PROMPTS;
+  const prompts = ROLE_PROMPTS[user?.role || 'STUDENT'] || ROLE_PROMPTS.STUDENT;
 
   return (
     <div className="max-w-6xl mx-auto space-y-5 pb-10">
@@ -331,9 +382,36 @@ function AiAssistantWorkspace() {
                         </div>
                       )}
 
-                      <div className={`text-[10px] flex justify-between items-center ${isUser ? 'text-blue-100' : 'text-gray-400'}`}>
-                        <span>{msg.provider ? `via ${msg.provider}` : ''}</span>
-                        <span>{msg.timestamp}</span>
+                      <div className={`text-[10px] flex flex-wrap justify-between items-center gap-2 ${isUser ? 'text-blue-100' : 'text-gray-400'}`}>
+                        <div className="flex items-center gap-2">
+                          <span>{msg.provider ? `via ${msg.provider}` : ''}</span>
+                          {msg.dataSources?.map((src, si) => (
+                            <span key={si} className="px-1.5 py-0.5 rounded bg-indigo-50 dark:bg-indigo-950/60 text-indigo-600 dark:text-indigo-300 text-[9px] font-medium">
+                              {src}
+                            </span>
+                          ))}
+                        </div>
+                        <div className="flex items-center gap-2">
+                          {!isUser && idx > 0 && (
+                            <div className="flex items-center gap-1">
+                              <button
+                                onClick={() => handleFeedback(idx, 'UP')}
+                                className={`p-1 rounded hover:bg-gray-200 dark:hover:bg-gray-800 ${msg.feedback === 'UP' ? 'text-emerald-600' : ''}`}
+                                title="Helpful answer"
+                              >
+                                <ThumbsUp className="w-3 h-3" />
+                              </button>
+                              <button
+                                onClick={() => handleFeedback(idx, 'DOWN')}
+                                className={`p-1 rounded hover:bg-gray-200 dark:hover:bg-gray-800 ${msg.feedback === 'DOWN' ? 'text-red-500' : ''}`}
+                                title="Report inaccurate answer"
+                              >
+                                <ThumbsDown className="w-3 h-3" />
+                              </button>
+                            </div>
+                          )}
+                          <span>{msg.timestamp}</span>
+                        </div>
                       </div>
                     </div>
 

@@ -64,10 +64,21 @@ export class AiAssistantController {
   }
 
   @Post('talent-search')
+  @Roles(UserRole.FACULTY, UserRole.HOD, UserRole.ADMIN, UserRole.PRINCIPAL, UserRole.TPO)
   @ApiOperation({ summary: 'AI Faculty Talent Search across student skills, projects, and achievements' })
   searchTalent(
     @Body() body: { query: string; departmentId?: string },
+    @Req() req: any,
   ) {
-    return this.service.searchTalentAi(body.query || '', body.departmentId);
+    return this.service.searchTalentAi(body.query || '', body.departmentId, req.user);
+  }
+
+  @Post('feedback')
+  @ApiOperation({ summary: 'Submit feedback rating on an AI Campus Assistant answer' })
+  submitFeedback(
+    @Body() body: { query: string; answerPreview?: string; rating: 'UP' | 'DOWN'; comment?: string },
+    @Req() req: any,
+  ) {
+    return this.service.submitFeedback(req.user.sub, req.user.role, body);
   }
 }

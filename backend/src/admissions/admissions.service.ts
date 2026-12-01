@@ -102,16 +102,25 @@ export class AdmissionsService {
     const regulation = await this.prisma.regulation.findFirst();
     if (!regulation) throw new BadRequestException('No active academic regulations found');
 
-    // Generate Roll Number: e.g. 26VITS05A01
-    const rollNo = `26VITS${dept.code.slice(0, 2)}${Math.floor(100 + Math.random() * 900)}`;
-    const defaultPassword = 'Password@123';
-    const passwordHash = await bcrypt.hash(defaultPassword, 10);
+    const normalizedEmail = app.email.trim().toLowerCase();
+    const existingEmail = await this.prisma.user.findUnique({ where: { email: normalizedEmail } });
+    if (existingEmail) {
+      throw new BadRequestException(`Cannot onboard: a user account already exists for email ${normalizedEmail}`);
+    }
+
+    // Generate Roll Number without collision: e.g. 26VITS05101
+    let rollNo = `26VITS${dept.code.slice(0, 2)}${Math.floor(100 + Math.random() * 900)}`;
+    while (await this.prisma.student.findUnique({ where: { rollNo } })) {
+      rollNo = `26VITS${dept.code.slice(0, 2)}${Math.floor(100 + Math.random() * 900)}`;
+    }
+    const defaultPassword = `student@${rollNo}`;
+    const passwordHash = await bcrypt.hash(defaultPassword, 12);
 
     // Create User & Student Profile
     const newUser = await this.prisma.user.create({
       data: {
         name: app.candidateName,
-        email: app.email,
+        email: normalizedEmail,
         phone: app.phone,
         passwordHash,
         role: 'STUDENT',

@@ -10,14 +10,18 @@ import { Badge } from '@/components/ui/badge';
 import { Users, Plus, Loader2, X, UserCheck, UserX, Upload, FileSpreadsheet, CheckCircle2, AlertCircle, ShieldCheck, Trash2, Pencil } from 'lucide-react';
 import api from '@/lib/api';
 import * as XLSX from 'xlsx';
+import { useAuth, hasAdminPermission } from '@/contexts/auth-context';
+import { AdminManagementPanel } from '@/components/admin/admin-management-panel';
 
 export default function UsersPage() {
+    const { user: currentUser } = useAuth();
     const [users, setUsers] = useState<any[]>([]);
     const [departments, setDepartments] = useState<any[]>([]);
     const [sections, setSections] = useState<any[]>([]);
     const [regulations, setRegulations] = useState<any[]>([]);
     const [loading, setLoading] = useState(true);
-    const [tab, setTab] = useState<'all' | 'student' | 'faculty' | 'staff'>('all');
+    const [tab, setTab] = useState<'all' | 'student' | 'faculty' | 'staff' | 'admins'>('all');
+    const [bulkValidation, setBulkValidation] = useState<any>(null);
     const [showStudentForm, setShowStudentForm] = useState(false);
     const [showFacultyForm, setShowFacultyForm] = useState(false);
     const [showStaffForm, setShowStaffForm] = useState(false);
@@ -79,7 +83,24 @@ export default function UsersPage() {
         setLoading(false);
     };
 
-    useEffect(() => { load(); }, []);
+    useEffect(() => {
+        load();
+        if (typeof window !== 'undefined') {
+            const params = new URLSearchParams(window.location.search);
+            if (params.get('tab') === 'admins') setTab('admins');
+        }
+    }, []);
+
+    const handleValidateBulk = async () => {
+        if (bulkData.length === 0) return;
+        setError('');
+        try {
+            const res = await api.post<any>('/users/students/bulk-validate', { students: bulkData });
+            setBulkValidation(res);
+        } catch (err: any) {
+            setError(err.message || 'Validation failed');
+        }
+    };
 
     const createStudent = async (e: React.FormEvent) => {
         e.preventDefault();
@@ -398,10 +419,10 @@ export default function UsersPage() {
             </div>
 
             {/* Tabs */}
-            <div className="flex gap-2">
-                {(['all', 'student', 'faculty', 'staff'] as const).map(t => (
-                    <button key={t} onClick={() => setTab(t)} className={`px-4 py-2 rounded-xl text-sm font-medium transition-all ${tab === t ? 'bg-[hsl(var(--primary))] text-[hsl(var(--primary-foreground))]' : 'bg-[hsl(var(--secondary))]'}`}>
-                        {t === 'staff' ? 'Admin Staff (Fee / Library / Exam / TPO)' : t.charAt(0).toUpperCase() + t.slice(1)}
+            <div className="flex flex-wrap gap-2">
+                {(['all', 'student', 'faculty', 'staff', ...(hasAdminPermission(currentUser, 'MANAGE_ADMINS') ? ['admins'] : [])] as const).map(t => (
+                    <button key={t} onClick={() => setTab(t as any)} className={`px-4 py-2 rounded-xl text-sm font-medium transition-all ${tab === t ? 'bg-[hsl(var(--primary))] text-[hsl(var(--primary-foreground))]' : 'bg-[hsl(var(--secondary))]'}`}>
+                        {t === 'staff' ? 'Admin Staff (Fee / Library / Exam / TPO)' : t === 'admins' ? 'Multi-Admin Accounts & PBAC' : t.charAt(0).toUpperCase() + t.slice(1)}
                     </button>
                 ))}
             </div>
@@ -491,9 +512,25 @@ export default function UsersPage() {
                                 </div>
                             )}
 
-                            <Button onClick={handleBulkSubmit} disabled={bulkUploading || bulkData.length === 0} variant="gradient">
-                                {bulkUploading ? <Loader2 className="w-4 h-4 animate-spin" /> : <><Upload className="w-4 h-4" /> Upload {bulkData.length} Students</>}
-                            </Button>
+                            <div className="flex flex-wrap gap-2">
+                                <Button onClick={handleValidateBulk} disabled={bulkData.length === 0} variant="outline" type="button">
+                                    <ShieldCheck className="w-4 h-4 mr-1" /> Validate Duplicates Before Import
+                                </Button>
+                                <Button onClick={handleBulkSubmit} disabled={bulkUploading || bulkData.length === 0} variant="gradient">
+                                    {bulkUploading ? <Loader2 className="w-4 h-4 animate-spin" /> : <><Upload className="w-4 h-4" /> Upload {bulkData.length} Students</>}
+                                </Button>
+                            </div>
+
+                            {bulkValidation && (
+                                <div className={`p-3 rounded-xl text-xs space-y-1 border ${bulkValidation.errorCount > 0 ? 'bg-amber-50 border-amber-200 text-amber-900 dark:bg-amber-950/30 dark:text-amber-200' : 'bg-emerald-50 border-emerald-200 text-emerald-800'}`}>
+                                    <p className="font-bold">
+                                        Pre-Import Check: {bulkValidation.validCount} Valid • {bulkValidation.errorCount} Duplicate/Invalid Row(s)
+                                    </p>
+                                    {bulkValidation.errors?.slice(0, 8).map((er: any, idx: number) => (
+                                        <p key={idx}>Row {er.row} ({er.rollNo || er.email}): {er.reason}</p>
+                                    ))}
+                                </div>
+                            )}
 
                             {bulkResult && (
                                 <motion.div initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }}>
@@ -890,7 +927,9 @@ export default function UsersPage() {
                 </motion.div>
             )}
 
-            {loading ? (
+            {tab === 'admins' ? (
+                <AdminManagementPanel departments={departments} />
+            ) : loading ? (
                 <div className="flex justify-center py-12"><Loader2 className="w-6 h-6 animate-spin" /></div>
             ) : (
                 <div className="space-y-2">

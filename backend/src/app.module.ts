@@ -43,6 +43,7 @@ import { AcademicIntelligenceModule } from './academic-intelligence/academic-int
 import { PlacementIntelligenceModule } from './placement-intelligence/placement-intelligence.module';
 import { AccreditationModule } from './accreditation/accreditation.module';
 import { ParentPortalModule } from './parent-portal/parent-portal.module';
+import { PrincipalModule } from './principal/principal.module';
 
 import { ThrottlerModule, ThrottlerGuard } from '@nestjs/throttler';
 import { APP_GUARD } from '@nestjs/core';
@@ -99,6 +100,7 @@ import { APP_GUARD } from '@nestjs/core';
     PlacementIntelligenceModule,
     AccreditationModule,
     ParentPortalModule,
+    PrincipalModule,
   ],
   providers: [
     {

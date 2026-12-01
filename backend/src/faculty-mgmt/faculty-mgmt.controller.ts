@@ -63,23 +63,23 @@ export class FacultyMgmtController {
 
   // ── Student Talent Discovery ──
   @Get('talent/search')
-  @Roles(UserRole.FACULTY, UserRole.HOD, UserRole.ADMIN)
+  @Roles(UserRole.FACULTY, UserRole.HOD, UserRole.ADMIN, UserRole.PRINCIPAL, UserRole.TPO)
   @ApiOperation({ summary: 'Search and filter student talent by skills, projects, section, and regulation' })
   searchTalent(
     @Req() req: any,
     @Body() body: any,
   ) {
-    return this.service.searchStudentTalent(req.user.sub, body || {});
+    return this.service.searchStudentTalent(req.user.sub, body || {}, req.user.role);
   }
 
   @Post('talent/search')
-  @Roles(UserRole.FACULTY, UserRole.HOD, UserRole.ADMIN)
+  @Roles(UserRole.FACULTY, UserRole.HOD, UserRole.ADMIN, UserRole.PRINCIPAL, UserRole.TPO)
   @ApiOperation({ summary: 'Search and filter student talent by skills, projects, section, and regulation (POST variant)' })
   searchTalentPost(
     @Req() req: any,
     @Body() body: any,
   ) {
-    return this.service.searchStudentTalent(req.user.sub, body || {});
+    return this.service.searchStudentTalent(req.user.sub, body || {}, req.user.role);
   }
 
   @Post('talent/shortlist')

@@ -287,12 +287,16 @@ export default function StudentHallTicketsPage() {
                                 <div className="h-14 flex flex-col items-center justify-center mb-1">
                                     {viewTicket?.examConfig?.controllerSignatureUrl ? (
                                         <img src={viewTicket.examConfig.controllerSignatureUrl} alt="Controller Signature" className="h-12 object-contain" />
+                                    ) : viewTicket?.examConfig?.controllerName ? (
+                                        <div className="font-serif text-blue-950 font-bold text-xs tracking-wide text-center">
+                                            <div>{viewTicket.examConfig.controllerName}</div>
+                                            <div className="text-[9px] font-normal text-gray-500">Digitally Authorised (No Physical Image)</div>
+                                        </div>
                                     ) : (
-                                        <div className="font-serif italic text-blue-950 font-bold text-sm tracking-wider">
-                                            {viewTicket?.examConfig?.controllerName || 'Dr. P. Radhika'}
+                                        <div className="text-[10px] text-amber-700 font-semibold text-center">
+                                            Authorisation Pending Signature Configuration
                                         </div>
                                     )}
-                                    <span className="text-[9px] text-gray-600 font-medium">Digital Approval Token</span>
                                 </div>
                                 <div className="border-t-2 border-gray-800 pt-1 font-bold text-[11px] text-gray-800">
                                     Controller of Examinations

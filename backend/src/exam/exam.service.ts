@@ -327,11 +327,26 @@ export class ExamService {
   async generateHallTickets(semesterId: string, sectionId?: string) {
     const semester = await this.prisma.semester.findUnique({
       where: { id: semesterId },
-      include: { department: true, regulation: true },
+      include: {
+        department: true,
+        regulation: true,
+        examSessions: { include: { subject: true } },
+      },
     });
     if (!semester) throw new NotFoundException('Semester not found');
 
+    if (!semester.examSessions || semester.examSessions.length === 0) {
+      throw new BadRequestException(
+        `Cannot generate hall tickets for Semester ${semester.number}: no exam sessions or subject exam dates have been scheduled yet.`,
+      );
+    }
+
     const config = await this.getExamConfig();
+    if (!config.institutionName || !config.examCenter) {
+      throw new BadRequestException(
+        'Cannot publish hall tickets: institutional Exam Cell configuration (institutionName / examCenter) is incomplete.',
+      );
+    }
 
     const students = await this.prisma.student.findMany({
       where: {
@@ -342,11 +357,23 @@ export class ExamService {
       include: { user: true, section: true, department: true, regulation: true },
     });
 
+    if (students.length === 0) {
+      throw new BadRequestException('No eligible students found in this semester/section for hall ticket generation.');
+    }
+
     let generated = 0;
+    const skippedIncomplete: Array<{ rollNo: string; reason: string }> = [];
     const tickets: any[] = [];
 
     for (const student of students) {
-      const yearPart = (config.academicYear || '2024').replace(/[^0-9]/g, '').slice(0, 4);
+      if (!student.rollNo || !student.user?.name || !student.departmentId || !student.regulationId) {
+        skippedIncomplete.push({
+          rollNo: student.rollNo || student.id,
+          reason: 'Missing required roll number, name, department, or regulation record',
+        });
+        continue;
+      }
+      const yearPart = (config.academicYear || '2026').replace(/[^0-9]/g, '').slice(0, 4);
       const ticketNumber = `HT-${yearPart}-${student.rollNo}`;
       const regCode = student.regulation?.code || semester.regulation?.code || 'R22';
 
@@ -393,9 +420,10 @@ export class ExamService {
     }
 
     return {
-      message: `Generated ${generated} hall tickets for Semester ${semester.number}`,
+      message: `Generated ${generated} hall tickets for Semester ${semester.number}${skippedIncomplete.length > 0 ? ` (${skippedIncomplete.length} skipped due to incomplete records)` : ''}`,
       generated,
       total: students.length,
+      skippedIncomplete,
       tickets,
     };
   }

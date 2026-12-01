@@ -16,6 +16,7 @@ export interface JwtPayload {
   sub: string;
   email: string;
   role: UserRole;
+  tokenVersion?: number;
 }
 
 export interface TokenPair {
@@ -41,27 +42,41 @@ export class AuthService implements OnApplicationBootstrap {
   }
 
   async initSeed() {
-    try {
-      await this.prisma.$executeRawUnsafe(`ALTER TYPE "UserRole" ADD VALUE IF NOT EXISTS 'FEE_ADMIN';`);
-    } catch (e: any) {
-      console.warn('ALTER TYPE FEE_ADMIN notice:', e?.message || e);
+    for (const enumVal of ['PRINCIPAL', 'FEE_ADMIN', 'LIBRARY_ADMIN']) {
+      try {
+        await this.prisma.$executeRawUnsafe(`ALTER TYPE "UserRole" ADD VALUE IF NOT EXISTS '${enumVal}';`);
+      } catch (e: any) {
+        console.warn(`ALTER TYPE ${enumVal} notice:`, e?.message || e);
+      }
     }
-    try {
-      await this.prisma.$executeRawUnsafe(`ALTER TYPE "UserRole" ADD VALUE IF NOT EXISTS 'LIBRARY_ADMIN';`);
-    } catch (e: any) {
-      console.warn('ALTER TYPE LIBRARY_ADMIN notice:', e?.message || e);
-    }
+
+    const principalPassword = await bcrypt.hash('Principal@123', 12);
+    await this.prisma.user.upsert({
+      where: { email: 'principal@vignan.edu' },
+      update: { role: UserRole.PRINCIPAL, passwordHash: principalPassword, permissions: ['*'] },
+      create: {
+        name: 'Dr. G. Durga Sukumar (Principal)',
+        email: 'principal@vignan.edu',
+        phone: '9000000000',
+        passwordHash: principalPassword,
+        role: UserRole.PRINCIPAL,
+        responsibilityLabel: 'Institutional Principal',
+        permissions: ['*'],
+      },
+    });
 
     const adminPassword = await bcrypt.hash('Admin@123', 12);
     await this.prisma.user.upsert({
       where: { email: 'admin@vignan.edu' },
-      update: { role: UserRole.ADMIN, passwordHash: adminPassword },
+      update: { role: UserRole.ADMIN, passwordHash: adminPassword, permissions: ['*'] },
       create: {
         name: 'Super Admin',
         email: 'admin@vignan.edu',
         phone: '9000000001',
         passwordHash: adminPassword,
         role: UserRole.ADMIN,
+        responsibilityLabel: 'Chief System Administrator',
+        permissions: ['*'],
       },
     });
 
@@ -159,17 +174,41 @@ export class AuthService implements OnApplicationBootstrap {
             faculty: { include: { department: true } },
           },
         });
+      } else if (normalizedEmail === 'principal@vignan.edu') {
+        try {
+          await this.prisma.$executeRawUnsafe(`ALTER TYPE "UserRole" ADD VALUE IF NOT EXISTS 'PRINCIPAL';`);
+        } catch (_) {}
+        const passwordHash = await bcrypt.hash('Principal@123', 12);
+        user = await this.prisma.user.upsert({
+          where: { email: 'principal@vignan.edu' },
+          update: { role: UserRole.PRINCIPAL, passwordHash, permissions: ['*'] },
+          create: {
+            name: 'Dr. G. Durga Sukumar (Principal)',
+            email: 'principal@vignan.edu',
+            phone: '9000000000',
+            passwordHash,
+            role: UserRole.PRINCIPAL,
+            responsibilityLabel: 'Institutional Principal',
+            permissions: ['*'],
+          },
+          include: {
+            student: { include: { section: true, department: true } },
+            faculty: { include: { department: true } },
+          },
+        });
       } else if (normalizedEmail === 'admin@vignan.edu') {
         const passwordHash = await bcrypt.hash('Admin@123', 12);
         user = await this.prisma.user.upsert({
           where: { email: 'admin@vignan.edu' },
-          update: { role: UserRole.ADMIN, passwordHash },
+          update: { role: UserRole.ADMIN, passwordHash, permissions: ['*'] },
           create: {
             name: 'Super Admin',
             email: 'admin@vignan.edu',
             phone: '9000000001',
             passwordHash,
             role: UserRole.ADMIN,
+            responsibilityLabel: 'Chief System Administrator',
+            permissions: ['*'],
           },
           include: {
             student: { include: { section: true, department: true } },
@@ -216,7 +255,24 @@ export class AuthService implements OnApplicationBootstrap {
       sub: user.id,
       email: user.email,
       role: user.role,
+      tokenVersion: user.tokenVersion ?? 1,
     });
+
+    // Update lastLoginAt and audit login event
+    await this.prisma.user.update({
+      where: { id: user.id },
+      data: { lastLoginAt: new Date() },
+    }).catch(() => null);
+
+    await this.prisma.auditLog.create({
+      data: {
+        actorUserId: user.id,
+        action: 'USER_LOGIN',
+        entityType: 'USER',
+        entityId: user.id,
+        metaJson: JSON.stringify({ role: user.role, email: user.email }),
+      },
+    }).catch(() => null);
 
     // Store refresh token in Redis
     await this.redis.set(
@@ -248,10 +304,15 @@ export class AuthService implements OnApplicationBootstrap {
         throw new UnauthorizedException('User not found or deactivated');
       }
 
+      if (payload.tokenVersion !== undefined && user.tokenVersion !== payload.tokenVersion) {
+        throw new UnauthorizedException('Session has been revoked');
+      }
+
       const tokens = await this.generateTokens({
         sub: user.id,
         email: user.email,
         role: user.role,
+        tokenVersion: user.tokenVersion ?? 1,
       });
 
       // Update refresh token in Redis
@@ -383,5 +444,73 @@ export class AuthService implements OnApplicationBootstrap {
 
   async hashPassword(password: string): Promise<string> {
     return bcrypt.hash(password, 12);
+  }
+
+  async getInvitationDetails(token: string) {
+    const inv = await this.prisma.adminInvitation.findUnique({ where: { token } });
+    if (!inv) throw new ConflictException('Invalid invitation token');
+    if (inv.acceptedAt) throw new ConflictException('Invitation has already been used');
+    if (inv.expiresAt < new Date()) throw new ConflictException('Invitation link has expired');
+    return {
+      email: inv.email,
+      name: inv.name,
+      role: inv.role,
+      responsibilityLabel: inv.responsibilityLabel,
+      permissions: inv.permissions,
+    };
+  }
+
+  async acceptInvitation(token: string, password: string, phone?: string) {
+    if (!password || password.length < 8) {
+      throw new ConflictException('Password must be at least 8 characters long');
+    }
+    const inv = await this.prisma.adminInvitation.findUnique({ where: { token } });
+    if (!inv) throw new ConflictException('Invalid invitation token');
+    if (inv.acceptedAt) throw new ConflictException('Invitation already accepted');
+    if (inv.expiresAt < new Date()) throw new ConflictException('Invitation expired');
+
+    const normalizedEmail = inv.email.trim().toLowerCase();
+    const existing = await this.prisma.user.findUnique({ where: { email: normalizedEmail } });
+    if (existing) throw new ConflictException('Email is already registered');
+
+    const passwordHash = await bcrypt.hash(password, 12);
+    const createdUser = await this.prisma.user.create({
+      data: {
+        name: inv.name,
+        email: normalizedEmail,
+        phone,
+        passwordHash,
+        role: inv.role,
+        permissions: inv.permissions || [],
+        responsibilityLabel: inv.responsibilityLabel,
+        departmentScope: inv.departmentScope,
+        invitedById: inv.invitedById,
+      },
+      select: {
+        id: true,
+        name: true,
+        email: true,
+        role: true,
+        permissions: true,
+        responsibilityLabel: true,
+      },
+    });
+
+    await this.prisma.adminInvitation.update({
+      where: { id: inv.id },
+      data: { acceptedAt: new Date() },
+    });
+
+    await this.prisma.auditLog.create({
+      data: {
+        actorUserId: createdUser.id,
+        action: 'ADMIN_INVITATION_ACCEPTED',
+        entityType: 'USER',
+        entityId: createdUser.id,
+        metaJson: JSON.stringify({ invitedById: inv.invitedById, permissions: inv.permissions }),
+      },
+    }).catch(() => null);
+
+    return { message: 'Account activated successfully! You may now sign in.', user: createdUser };
   }
 }

@@ -28,28 +28,44 @@ interface NavItem {
     href: string;
     icon: React.ElementType;
     badge?: string;
+    requiredPerm?: string;
 }
+
+const principalNav: NavItem[] = [
+    { label: 'Principal Overview', href: '/dashboard/principal', icon: LayoutDashboard },
+    { label: 'Principal AI Advisor', href: '/dashboard/ai-assistant', icon: Bot, badge: 'AI' },
+    { label: 'Admin Accounts & PBAC', href: '/dashboard/admin/users?tab=admins', icon: ShieldCheck, badge: 'Gov' },
+    { label: 'Academic Intelligence', href: '/dashboard/academic-intelligence', icon: Activity },
+    { label: 'Accreditation (NAAC/NBA)', href: '/dashboard/admin/accreditation', icon: Award },
+    { label: 'Admissions CRM', href: '/dashboard/admin/admissions', icon: FileCheck },
+    { label: 'Fee Collection Reports', href: '/dashboard/fee-admin', icon: CreditCard },
+    { label: 'Library Overview', href: '/dashboard/library-admin', icon: Library },
+    { label: 'Student Talent Discovery', href: '/dashboard/faculty/talent', icon: Sparkles },
+    { label: 'Departments', href: '/dashboard/admin/departments', icon: Building2 },
+    { label: 'Announcements', href: '/dashboard/admin/announcements', icon: Bell },
+    { label: 'Reports', href: '/dashboard/admin/reports', icon: BarChart3 },
+];
 
 const adminNav: NavItem[] = [
     { label: 'Dashboard', href: '/dashboard/admin', icon: LayoutDashboard },
     { label: 'AI Campus Assistant', href: '/dashboard/ai-assistant', icon: Bot, badge: 'AI' },
     { label: 'LMS Courses', href: '/dashboard/lms', icon: BookOpen },
-    { label: 'Academic Intelligence', href: '/dashboard/academic-intelligence', icon: ShieldCheck, badge: 'New' },
-    { label: 'Accreditation (NAAC/NBA)', href: '/dashboard/admin/accreditation', icon: Award },
-    { label: 'Admissions Pipeline', href: '/dashboard/admin/admissions', icon: FileCheck },
-    { label: 'Fee Administration', href: '/dashboard/fee-admin', icon: CreditCard },
-    { label: 'Library Circulation', href: '/dashboard/library-admin', icon: Library },
-    { label: 'Departments', href: '/dashboard/admin/departments', icon: Building2 },
-    { label: 'Sections', href: '/dashboard/admin/sections', icon: Layers },
-    { label: 'Regulations', href: '/dashboard/admin/regulations', icon: FileText },
-    { label: 'Subjects', href: '/dashboard/admin/subjects', icon: BookOpen },
-    { label: 'Users', href: '/dashboard/admin/users', icon: Users },
-    { label: 'Course Offerings', href: '/dashboard/admin/course-offerings', icon: GraduationCap },
-    { label: 'Timetable', href: '/dashboard/admin/timetable', icon: Calendar },
-    { label: 'Attendance', href: '/dashboard/admin/attendance', icon: ClipboardCheck },
+    { label: 'Academic Intelligence', href: '/dashboard/academic-intelligence', icon: ShieldCheck, badge: 'New', requiredPerm: 'VIEW_REPORTS' },
+    { label: 'Accreditation (NAAC/NBA)', href: '/dashboard/admin/accreditation', icon: Award, requiredPerm: 'VIEW_REPORTS' },
+    { label: 'Admissions Pipeline', href: '/dashboard/admin/admissions', icon: FileCheck, requiredPerm: 'MANAGE_ADMISSIONS' },
+    { label: 'Fee Administration', href: '/dashboard/fee-admin', icon: CreditCard, requiredPerm: 'MANAGE_FEES' },
+    { label: 'Library Circulation', href: '/dashboard/library-admin', icon: Library, requiredPerm: 'MANAGE_LIBRARY' },
+    { label: 'Departments', href: '/dashboard/admin/departments', icon: Building2, requiredPerm: 'MANAGE_DEPARTMENTS' },
+    { label: 'Sections', href: '/dashboard/admin/sections', icon: Layers, requiredPerm: 'MANAGE_DEPARTMENTS' },
+    { label: 'Regulations', href: '/dashboard/admin/regulations', icon: FileText, requiredPerm: 'MANAGE_SUBJECTS' },
+    { label: 'Subjects', href: '/dashboard/admin/subjects', icon: BookOpen, requiredPerm: 'MANAGE_SUBJECTS' },
+    { label: 'Users & Multi-Admin', href: '/dashboard/admin/users', icon: Users, requiredPerm: 'ADD_STUDENTS' },
+    { label: 'Course Offerings', href: '/dashboard/admin/course-offerings', icon: GraduationCap, requiredPerm: 'MANAGE_SUBJECTS' },
+    { label: 'Timetable', href: '/dashboard/admin/timetable', icon: Calendar, requiredPerm: 'MANAGE_TIMETABLE' },
+    { label: 'Attendance', href: '/dashboard/admin/attendance', icon: ClipboardCheck, requiredPerm: 'MANAGE_ATTENDANCE' },
     { label: 'Online Classes', href: '/dashboard/admin/online-classes', icon: Video },
-    { label: 'Academic Calendar', href: '/dashboard/admin/academic-calendar', icon: CalendarDays },
-    { label: 'Semester Promotion', href: '/dashboard/admin/semester-promotion', icon: ArrowUpCircle },
+    { label: 'Academic Calendar', href: '/dashboard/admin/academic-calendar', icon: CalendarDays, requiredPerm: 'MANAGE_TIMETABLE' },
+    { label: 'Semester Promotion', href: '/dashboard/admin/semester-promotion', icon: ArrowUpCircle, requiredPerm: 'EDIT_STUDENTS' },
     { label: 'Groups', href: '/dashboard/faculty/groups', icon: MessageCircle },
     { label: 'Code Arena', href: '/dashboard/code-arena', icon: Code2 },
     { label: 'Clubs', href: '/dashboard/admin/clubs', icon: Sparkles },
@@ -58,7 +74,7 @@ const adminNav: NavItem[] = [
     { label: 'Announcements', href: '/dashboard/admin/announcements', icon: Bell },
     { label: 'Events', href: '/dashboard/admin/events', icon: Sparkles },
     { label: 'Requests', href: '/dashboard/requests', icon: Send },
-    { label: 'Reports', href: '/dashboard/admin/reports', icon: BarChart3 },
+    { label: 'Reports', href: '/dashboard/admin/reports', icon: BarChart3, requiredPerm: 'VIEW_REPORTS' },
 ];
 
 const hodNav: NavItem[] = [
@@ -88,6 +104,7 @@ const hodNav: NavItem[] = [
 
 const examCellNav: NavItem[] = [
     { label: 'Dashboard', href: '/dashboard/exam-cell', icon: LayoutDashboard },
+    { label: 'AI Exam Assistant', href: '/dashboard/ai-assistant', icon: Bot, badge: 'AI' },
     { label: 'Exam Sessions', href: '/dashboard/exam-cell/sessions', icon: Calendar },
     { label: 'Marks Verification', href: '/dashboard/exam-cell/evaluation', icon: ClipboardCheck },
     { label: 'Results', href: '/dashboard/exam-cell/results', icon: Award },
@@ -168,9 +185,21 @@ const parentNav: NavItem[] = [
     { label: 'Campus Notices', href: '/dashboard/admin/announcements', icon: Bell },
 ];
 
-function getNavItems(role: UserRole): NavItem[] {
+function getNavItems(role: UserRole, permissions?: string[]): NavItem[] {
     switch (role) {
-        case 'ADMIN': return adminNav;
+        case 'PRINCIPAL': return principalNav;
+        case 'ADMIN': {
+            const perms = permissions || [];
+            // Wildcard '*' or legacy empty perms => full admin navigation
+            if (perms.includes('*') || perms.length === 0) return adminNav;
+            return adminNav.filter((item) => {
+                if (!item.requiredPerm) return true;
+                if (item.href === '/dashboard/admin/users' && (perms.includes('MANAGE_ADMINS') || perms.includes('ADD_FACULTY') || perms.includes('EDIT_STUDENTS'))) {
+                    return true;
+                }
+                return perms.includes(item.requiredPerm);
+            });
+        }
         case 'HOD': return hodNav;
         case 'EXAM_CELL': return examCellNav;
         case 'FACULTY': return facultyNav;
@@ -211,7 +240,7 @@ export function DashboardLayout({ children }: { children: React.ReactNode }) {
 
     if (!user) return null;
 
-    const navItems = getNavItems(user.role);
+    const navItems = getNavItems(user.role, user.permissions);
 
     const sidebarContent = (
         <div className="flex flex-col h-full">

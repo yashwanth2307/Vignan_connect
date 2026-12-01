@@ -3,6 +3,7 @@ import {
   Post,
   Get,
   Body,
+  Param,
   Req,
   UseGuards,
   HttpCode,
@@ -86,5 +87,18 @@ export class AuthController {
       dto.newPassword,
     );
     return { message: 'Password changed successfully. Please login again.' };
+  }
+
+  @Get('invitations/:token')
+  @ApiOperation({ summary: 'Validate an admin invitation token' })
+  getInvitation(@Param('token') token: string) {
+    return this.authService.getInvitationDetails(token);
+  }
+
+  @Post('invitations/accept')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Accept admin invitation and set personal password' })
+  acceptInvitation(@Body() dto: { token: string; password: string; phone?: string }) {
+    return this.authService.acceptInvitation(dto.token, dto.password, dto.phone);
   }
 }

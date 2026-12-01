@@ -17,18 +17,21 @@ import { CreateStudentDto } from './dto/create-student.dto';
 import { CreateFacultyDto } from './dto/create-faculty.dto';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { RolesGuard } from '../auth/guards/roles.guard';
+import { PermissionsGuard } from '../auth/guards/permissions.guard';
 import { Roles } from '../auth/decorators/roles.decorator';
+import { RequirePermissions } from '../auth/decorators/permissions.decorator';
 import { UserRole } from '@prisma/client';
 
 @ApiTags('Users')
 @ApiBearerAuth()
-@UseGuards(JwtAuthGuard, RolesGuard)
+@UseGuards(JwtAuthGuard, RolesGuard, PermissionsGuard)
 @Controller('users')
 export class UsersController {
   constructor(private usersService: UsersService) {}
 
   @Post('students')
-  @Roles(UserRole.ADMIN)
+  @Roles(UserRole.ADMIN, UserRole.PRINCIPAL)
+  @RequirePermissions('ADD_STUDENTS')
   @ApiOperation({
     summary: 'Register a new student (password defaults to student@{rollNo})',
   })
@@ -36,8 +39,17 @@ export class UsersController {
     return this.usersService.createStudent(dto);
   }
 
+  @Post('students/bulk-validate')
+  @Roles(UserRole.ADMIN, UserRole.PRINCIPAL)
+  @RequirePermissions('ADD_STUDENTS')
+  @ApiOperation({ summary: 'Preview & validate bulk student Excel/CSV rows for duplicates before import' })
+  validateBulkStudents(@Body() body: { students: any[] }) {
+    return this.usersService.validateBulkStudents(body.students);
+  }
+
   @Post('students/bulk')
-  @Roles(UserRole.ADMIN)
+  @Roles(UserRole.ADMIN, UserRole.PRINCIPAL)
+  @RequirePermissions('ADD_STUDENTS')
   @ApiOperation({ summary: 'Bulk upload students from parsed Excel data' })
   bulkCreateStudents(
     @Body()
@@ -59,7 +71,8 @@ export class UsersController {
   }
 
   @Post('faculty')
-  @Roles(UserRole.ADMIN)
+  @Roles(UserRole.ADMIN, UserRole.PRINCIPAL)
+  @RequirePermissions('ADD_FACULTY')
   @ApiOperation({
     summary:
       'Register a new faculty member (password defaults to faculty@{empId})',
@@ -69,10 +82,77 @@ export class UsersController {
   }
 
   @Post('faculty/bulk')
-  @Roles(UserRole.ADMIN)
+  @Roles(UserRole.ADMIN, UserRole.PRINCIPAL)
+  @RequirePermissions('ADD_FACULTY')
   @ApiOperation({ summary: 'Bulk upload faculty from parsed Excel data' })
   bulkCreateFaculty(@Body() body: { faculties: any[] }) {
     return this.usersService.bulkCreateFaculty(body.faculties);
+  }
+
+  // ── Multi-Admin Management & Granular PBAC Endpoints ──
+  @Get('admins')
+  @Roles(UserRole.ADMIN, UserRole.PRINCIPAL)
+  @RequirePermissions('MANAGE_ADMINS')
+  @ApiOperation({ summary: 'List all admin & principal accounts, invitations, and permission catalog' })
+  getAdminAccounts() {
+    return this.usersService.getAdminAccounts();
+  }
+
+  @Post('admins')
+  @Roles(UserRole.ADMIN, UserRole.PRINCIPAL)
+  @RequirePermissions('MANAGE_ADMINS')
+  @ApiOperation({ summary: 'Create an independent administrator account with granular permissions' })
+  createAdminAccount(@Body() dto: any, @Req() req: any) {
+    return this.usersService.createAdminAccount(req.user.sub, dto);
+  }
+
+  @Post('admins/invite')
+  @Roles(UserRole.ADMIN, UserRole.PRINCIPAL)
+  @RequirePermissions('MANAGE_ADMINS')
+  @ApiOperation({ summary: 'Create secure invitation link for a new administrator' })
+  inviteAdminAccount(@Body() dto: any, @Req() req: any) {
+    return this.usersService.inviteAdminAccount(req.user.sub, dto);
+  }
+
+  @Patch('admins/:id/permissions')
+  @Roles(UserRole.ADMIN, UserRole.PRINCIPAL)
+  @RequirePermissions('MANAGE_ADMINS')
+  @ApiOperation({ summary: 'Update admin granular permissions, scope, or suspension state' })
+  updateAdminPermissions(@Param('id') id: string, @Body() dto: any, @Req() req: any) {
+    return this.usersService.updateAdminPermissions(req.user.sub, id, dto);
+  }
+
+  @Post('admins/:id/revoke-sessions')
+  @Roles(UserRole.ADMIN, UserRole.PRINCIPAL)
+  @RequirePermissions('MANAGE_ADMINS')
+  @ApiOperation({ summary: 'Immediately revoke all JWT and refresh sessions for an admin/user' })
+  revokeAdminSessions(@Param('id') id: string, @Req() req: any) {
+    return this.usersService.revokeAdminSessions(req.user.sub, id);
+  }
+
+  @Post('admins/:id/reassign')
+  @Roles(UserRole.ADMIN, UserRole.PRINCIPAL)
+  @RequirePermissions('MANAGE_ADMINS')
+  @ApiOperation({ summary: 'Reassign permissions & responsibilities from departing admin to target admin' })
+  reassignAdminResponsibilities(
+    @Param('id') fromId: string,
+    @Body() body: { toAdminId: string; deactivateOutgoing?: boolean },
+    @Req() req: any,
+  ) {
+    return this.usersService.reassignAdminResponsibilities(
+      req.user.sub,
+      fromId,
+      body.toAdminId,
+      body.deactivateOutgoing !== false,
+    );
+  }
+
+  @Get(':id/activity')
+  @Roles(UserRole.ADMIN, UserRole.PRINCIPAL)
+  @RequirePermissions('MANAGE_ADMINS')
+  @ApiOperation({ summary: 'View login and audit activity history for a user/admin' })
+  getUserActivity(@Param('id') id: string) {
+    return this.usersService.getUserActivityHistory(id);
   }
 
   @Post('staff')
@@ -102,7 +182,7 @@ export class UsersController {
   }
 
   @Get()
-  @Roles(UserRole.ADMIN, UserRole.FEE_ADMIN, UserRole.LIBRARY_ADMIN)
+  @Roles(UserRole.ADMIN, UserRole.PRINCIPAL, UserRole.FEE_ADMIN, UserRole.LIBRARY_ADMIN)
   @ApiOperation({ summary: 'List users, optionally filter by role' })
   findAll(@Query('role') role: UserRole | undefined, @Req() req: any) {
     if (req.user.role === UserRole.FEE_ADMIN) {
@@ -210,21 +290,24 @@ export class UsersController {
   }
 
   @Patch(':id/toggle-active')
-  @Roles(UserRole.ADMIN)
+  @Roles(UserRole.ADMIN, UserRole.PRINCIPAL)
+  @RequirePermissions('EDIT_STUDENTS')
   @ApiOperation({ summary: 'Toggle user active status' })
   toggleActive(@Param('id') id: string) {
     return this.usersService.toggleActive(id);
   }
 
   @Patch(':id')
-  @Roles(UserRole.ADMIN)
+  @Roles(UserRole.ADMIN, UserRole.PRINCIPAL)
+  @RequirePermissions('EDIT_STUDENTS')
   @ApiOperation({ summary: 'Update basic user details' })
   updateUser(@Param('id') id: string, @Body() dto: any) {
     return this.usersService.updateUser(id, dto);
   }
 
   @Delete(':id')
-  @Roles(UserRole.ADMIN)
+  @Roles(UserRole.ADMIN, UserRole.PRINCIPAL)
+  @RequirePermissions('DELETE_STUDENTS')
   @ApiOperation({
     summary: 'Delete user completely (cascade deletes all related records)',
   })

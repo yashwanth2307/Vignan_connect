@@ -182,6 +182,7 @@ export class FacultyMgmtService {
       skill?: string;
       search?: string;
     },
+    requesterRole?: string,
   ) {
     const faculty = await this.prisma.faculty.findUnique({
       where: { userId: facultyUserId },
@@ -190,8 +191,11 @@ export class FacultyMgmtService {
 
     const where: any = {};
 
-    // Scope to faculty's department by default
-    if (filters.departmentId) {
+    // Strictly scope FACULTY and HOD searches to their assigned department
+    const isInstitutionWide = requesterRole === 'ADMIN' || requesterRole === 'PRINCIPAL' || requesterRole === 'TPO';
+    if (!isInstitutionWide && faculty) {
+      where.departmentId = faculty.departmentId;
+    } else if (filters.departmentId) {
       where.departmentId = filters.departmentId;
     } else if (faculty) {
       where.departmentId = faculty.departmentId;

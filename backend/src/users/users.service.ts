@@ -3,19 +3,24 @@ import {
   ConflictException,
   NotFoundException,
   BadRequestException,
+  ForbiddenException,
 } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { AuthService } from '../auth/auth.service';
+import { RedisService } from '../redis/redis.service';
 import { WebhookService } from '../webhooks/webhook.service';
 import { CreateStudentDto } from './dto/create-student.dto';
 import { CreateFacultyDto } from './dto/create-faculty.dto';
+import { ADMIN_PERMISSION_CATALOG } from '../auth/decorators/permissions.decorator';
 import { UserRole } from '@prisma/client';
+import { randomBytes } from 'crypto';
 
 @Injectable()
 export class UsersService {
   constructor(
     private prisma: PrismaService,
     private authService: AuthService,
+    private redis: RedisService,
     private webhooks: WebhookService,
   ) {}
 
@@ -383,12 +388,409 @@ export class UsersService {
         phone: true,
         role: true,
         isActive: true,
+        permissions: true,
+        responsibilityLabel: true,
+        departmentScope: true,
+        lastLoginAt: true,
         createdAt: true,
         student: { include: { section: true, department: true } },
         faculty: { include: { department: true } },
       },
       orderBy: { createdAt: 'desc' },
     });
+  }
+
+  // ── Validate Bulk Student Import Before Saving ──
+  async validateBulkStudents(
+    students: Array<{
+      name?: string;
+      email?: string;
+      rollNo?: string;
+      sectionId?: string;
+      departmentId?: string;
+      batchStartYear?: number;
+      batchEndYear?: number;
+    }>,
+  ) {
+    if (!Array.isArray(students) || students.length === 0) {
+      throw new BadRequestException('No student rows provided');
+    }
+
+    const existingUsers = await this.prisma.user.findMany({
+      select: { email: true },
+    });
+    const existingEmails = new Set(existingUsers.map((u) => u.email.toLowerCase()));
+
+    const existingStudents = await this.prisma.student.findMany({
+      select: { rollNo: true },
+    });
+    const existingRolls = new Set(existingStudents.map((s) => s.rollNo.toUpperCase()));
+
+    const seenBatchEmails = new Set<string>();
+    const seenBatchRolls = new Set<string>();
+
+    const validRows: any[] = [];
+    const errors: Array<{ row: number; rollNo?: string; email?: string; reason: string }> = [];
+
+    students.forEach((row, idx) => {
+      const rowNum = idx + 1;
+      const email = (row.email || '').trim().toLowerCase();
+      const rollNo = (row.rollNo || '').trim().toUpperCase();
+      const name = (row.name || '').trim();
+
+      if (!name || !email || !rollNo) {
+        errors.push({ row: rowNum, rollNo, email, reason: 'Missing required name, email, or rollNo' });
+        return;
+      }
+      if (existingEmails.has(email) || seenBatchEmails.has(email)) {
+        errors.push({ row: rowNum, rollNo, email, reason: `Duplicate email: ${email}` });
+        return;
+      }
+      if (existingRolls.has(rollNo) || seenBatchRolls.has(rollNo)) {
+        errors.push({ row: rowNum, rollNo, email, reason: `Duplicate roll number: ${rollNo}` });
+        return;
+      }
+
+      seenBatchEmails.add(email);
+      seenBatchRolls.add(rollNo);
+      validRows.push({ ...row, email, rollNo, name });
+    });
+
+    return {
+      totalRows: students.length,
+      validCount: validRows.length,
+      errorCount: errors.length,
+      errors,
+      preview: validRows.slice(0, 25),
+    };
+  }
+
+  // ── Multi-Admin Management & Granular PBAC ──
+  async getAdminAccounts() {
+    const admins = await this.prisma.user.findMany({
+      where: { role: { in: [UserRole.ADMIN, UserRole.PRINCIPAL] } },
+      select: {
+        id: true,
+        name: true,
+        email: true,
+        phone: true,
+        role: true,
+        isActive: true,
+        permissions: true,
+        responsibilityLabel: true,
+        departmentScope: true,
+        tokenVersion: true,
+        lastLoginAt: true,
+        invitedById: true,
+        createdAt: true,
+      },
+      orderBy: [{ role: 'asc' }, { createdAt: 'desc' }],
+    });
+
+    const invitations = await this.prisma.adminInvitation.findMany({
+      where: { acceptedAt: null, expiresAt: { gt: new Date() } },
+      orderBy: { createdAt: 'desc' },
+    });
+
+    return {
+      admins,
+      invitations,
+      permissionCatalog: ADMIN_PERMISSION_CATALOG,
+    };
+  }
+
+  async createAdminAccount(
+    actorUserId: string,
+    dto: {
+      name: string;
+      email: string;
+      phone?: string;
+      password: string;
+      responsibilityLabel?: string;
+      permissions: string[];
+      departmentScope?: string;
+    },
+  ) {
+    if (!dto.name?.trim() || !dto.email?.trim() || !dto.password || dto.password.length < 8) {
+      throw new BadRequestException('Name, email, and a unique password (min 8 chars) are required');
+    }
+
+    const normalizedEmail = dto.email.trim().toLowerCase();
+    const existing = await this.prisma.user.findUnique({ where: { email: normalizedEmail } });
+    if (existing) throw new ConflictException('Email is already registered');
+
+    const passwordHash = await this.authService.hashPassword(dto.password);
+    const created = await this.prisma.user.create({
+      data: {
+        name: dto.name.trim(),
+        email: normalizedEmail,
+        phone: dto.phone?.trim() || undefined,
+        passwordHash,
+        role: UserRole.ADMIN,
+        permissions: Array.isArray(dto.permissions) ? dto.permissions : [],
+        responsibilityLabel: dto.responsibilityLabel?.trim() || 'Department & Operations Admin',
+        departmentScope: dto.departmentScope || null,
+        invitedById: actorUserId,
+      },
+      select: {
+        id: true,
+        name: true,
+        email: true,
+        phone: true,
+        role: true,
+        isActive: true,
+        permissions: true,
+        responsibilityLabel: true,
+        departmentScope: true,
+        createdAt: true,
+      },
+    });
+
+    await this.prisma.auditLog.create({
+      data: {
+        actorUserId,
+        action: 'CREATE_ADMIN_ACCOUNT',
+        entityType: 'USER',
+        entityId: created.id,
+        metaJson: JSON.stringify({
+          email: created.email,
+          responsibilityLabel: created.responsibilityLabel,
+          permissions: created.permissions,
+        }),
+      },
+    }).catch(() => null);
+
+    return created;
+  }
+
+  async inviteAdminAccount(
+    actorUserId: string,
+    dto: {
+      name: string;
+      email: string;
+      responsibilityLabel?: string;
+      permissions: string[];
+      departmentScope?: string;
+    },
+  ) {
+    if (!dto.name?.trim() || !dto.email?.trim()) {
+      throw new BadRequestException('Name and email are required for invitation');
+    }
+
+    const normalizedEmail = dto.email.trim().toLowerCase();
+    const existing = await this.prisma.user.findUnique({ where: { email: normalizedEmail } });
+    if (existing) throw new ConflictException('An account with this email already exists');
+
+    const token = randomBytes(24).toString('hex');
+    const expiresAt = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000);
+
+    const invitation = await this.prisma.adminInvitation.create({
+      data: {
+        email: normalizedEmail,
+        name: dto.name.trim(),
+        role: UserRole.ADMIN,
+        responsibilityLabel: dto.responsibilityLabel?.trim() || 'Operations Administrator',
+        permissions: Array.isArray(dto.permissions) ? dto.permissions : [],
+        departmentScope: dto.departmentScope || null,
+        token,
+        expiresAt,
+        invitedById: actorUserId,
+      },
+    });
+
+    await this.prisma.auditLog.create({
+      data: {
+        actorUserId,
+        action: 'INVITE_ADMIN_ACCOUNT',
+        entityType: 'ADMIN_INVITATION',
+        entityId: invitation.id,
+        metaJson: JSON.stringify({ email: normalizedEmail, permissions: invitation.permissions }),
+      },
+    }).catch(() => null);
+
+    const inviteUrl = `${process.env.FRONTEND_URL || 'https://vignan-connect.vercel.app'}/login/accept-invite?token=${token}`;
+    try {
+      const { sendEmail } = await import('../utils/mailer');
+      await sendEmail(
+        normalizedEmail,
+        'V-Connect 2.0 Administrative Account Invitation',
+        `<div style="font-family:Arial,sans-serif;padding:20px;">
+          <h2>Welcome to V-Connect 2.0 Administration</h2>
+          <p>Hello ${invitation.name}, you have been invited as <strong>${invitation.responsibilityLabel}</strong>.</p>
+          <p>Use the secure link below to set your personal password and activate your account (expires in 7 days):</p>
+          <p><a href="${inviteUrl}" style="background:#2563eb;color:#fff;padding:10px 18px;border-radius:6px;text-decoration:none;">Activate Admin Account</a></p>
+        </div>`,
+      );
+    } catch {}
+
+    return { invitation, inviteUrl };
+  }
+
+  async updateAdminPermissions(
+    actorUserId: string,
+    targetId: string,
+    dto: {
+      permissions?: string[];
+      responsibilityLabel?: string;
+      departmentScope?: string | null;
+      isActive?: boolean;
+    },
+  ) {
+    const target = await this.prisma.user.findUnique({ where: { id: targetId } });
+    if (!target) throw new NotFoundException('Admin account not found');
+    if (target.role === UserRole.PRINCIPAL) {
+      throw new ForbiddenException('Principal permissions cannot be downgraded here');
+    }
+
+    const updated = await this.prisma.user.update({
+      where: { id: targetId },
+      data: {
+        ...(dto.permissions !== undefined ? { permissions: dto.permissions } : {}),
+        ...(dto.responsibilityLabel !== undefined ? { responsibilityLabel: dto.responsibilityLabel } : {}),
+        ...(dto.departmentScope !== undefined ? { departmentScope: dto.departmentScope || null } : {}),
+        ...(dto.isActive !== undefined ? { isActive: dto.isActive } : {}),
+        ...(dto.isActive === false ? { tokenVersion: { increment: 1 } } : {}),
+      },
+      select: {
+        id: true,
+        name: true,
+        email: true,
+        role: true,
+        isActive: true,
+        permissions: true,
+        responsibilityLabel: true,
+        departmentScope: true,
+        tokenVersion: true,
+      },
+    });
+
+    if (dto.isActive === false) {
+      await this.redis.del(`refresh:${targetId}`).catch(() => null);
+    }
+
+    await this.prisma.auditLog.create({
+      data: {
+        actorUserId,
+        action: 'UPDATE_ADMIN_PERMISSIONS',
+        entityType: 'USER',
+        entityId: targetId,
+        metaJson: JSON.stringify({
+          previousPermissions: target.permissions,
+          newPermissions: updated.permissions,
+          isActive: updated.isActive,
+        }),
+      },
+    }).catch(() => null);
+
+    return updated;
+  }
+
+  async revokeAdminSessions(actorUserId: string, targetId: string) {
+    const target = await this.prisma.user.findUnique({ where: { id: targetId } });
+    if (!target) throw new NotFoundException('User not found');
+
+    const updated = await this.prisma.user.update({
+      where: { id: targetId },
+      data: { tokenVersion: { increment: 1 } },
+      select: { id: true, email: true, tokenVersion: true },
+    });
+
+    await this.redis.del(`refresh:${targetId}`).catch(() => null);
+
+    await this.prisma.auditLog.create({
+      data: {
+        actorUserId,
+        action: 'REVOKE_USER_SESSIONS',
+        entityType: 'USER',
+        entityId: targetId,
+        metaJson: JSON.stringify({ email: target.email, tokenVersion: updated.tokenVersion }),
+      },
+    }).catch(() => null);
+
+    return { success: true, message: `All active sessions revoked for ${target.email}` };
+  }
+
+  async reassignAdminResponsibilities(
+    actorUserId: string,
+    fromId: string,
+    toId: string,
+    deactivateOutgoing = true,
+  ) {
+    if (fromId === toId) throw new BadRequestException('Source and target admin cannot be the same');
+
+    const [fromAdmin, toAdmin] = await Promise.all([
+      this.prisma.user.findUnique({ where: { id: fromId } }),
+      this.prisma.user.findUnique({ where: { id: toId } }),
+    ]);
+    if (!fromAdmin || !toAdmin) throw new NotFoundException('Admin account not found');
+    if (fromAdmin.role === UserRole.PRINCIPAL) {
+      throw new ForbiddenException('Cannot reassign Principal account via admin transfer');
+    }
+
+    const mergedPermissions = Array.from(
+      new Set([...(toAdmin.permissions || []), ...(fromAdmin.permissions || [])]),
+    );
+
+    await this.prisma.user.update({
+      where: { id: toId },
+      data: {
+        permissions: mergedPermissions,
+        responsibilityLabel: toAdmin.responsibilityLabel
+          ? `${toAdmin.responsibilityLabel} + ${fromAdmin.responsibilityLabel || 'Transferred Scope'}`
+          : fromAdmin.responsibilityLabel,
+      },
+    });
+
+    if (deactivateOutgoing) {
+      await this.prisma.user.update({
+        where: { id: fromId },
+        data: { isActive: false, permissions: [], tokenVersion: { increment: 1 } },
+      });
+      await this.redis.del(`refresh:${fromId}`).catch(() => null);
+    }
+
+    await this.prisma.auditLog.create({
+      data: {
+        actorUserId,
+        action: 'REASSIGN_ADMIN_RESPONSIBILITIES',
+        entityType: 'USER',
+        entityId: toId,
+        metaJson: JSON.stringify({
+          fromId,
+          fromEmail: fromAdmin.email,
+          toId,
+          toEmail: toAdmin.email,
+          transferredPermissions: fromAdmin.permissions,
+          deactivatedOutgoing: deactivateOutgoing,
+        }),
+      },
+    }).catch(() => null);
+
+    return {
+      success: true,
+      message: `Transferred responsibilities from ${fromAdmin.name} to ${toAdmin.name}.`,
+    };
+  }
+
+  async getUserActivityHistory(userId: string) {
+    const [auditLogs, aiLogs, user] = await Promise.all([
+      this.prisma.auditLog.findMany({
+        where: { actorUserId: userId },
+        orderBy: { createdAt: 'desc' },
+        take: 40,
+      }),
+      this.prisma.aiAuditLog.findMany({
+        where: { userId },
+        orderBy: { createdAt: 'desc' },
+        take: 20,
+      }),
+      this.prisma.user.findUnique({
+        where: { id: userId },
+        select: { id: true, name: true, email: true, role: true, lastLoginAt: true, isActive: true, permissions: true, responsibilityLabel: true },
+      }),
+    ]);
+
+    return { user, auditLogs, aiLogs };
   }
 
   async findOne(id: string) {
@@ -415,10 +817,18 @@ export class UsersService {
   async toggleActive(id: string) {
     const user = await this.prisma.user.findUnique({ where: { id } });
     if (!user) throw new NotFoundException('User not found');
-    return this.prisma.user.update({
+    const nextActive = !user.isActive;
+    const updated = await this.prisma.user.update({
       where: { id },
-      data: { isActive: !user.isActive },
+      data: {
+        isActive: nextActive,
+        ...(!nextActive ? { tokenVersion: { increment: 1 } } : {}),
+      },
     });
+    if (!nextActive) {
+      await this.redis.del(`refresh:${id}`).catch(() => null);
+    }
+    return updated;
   }
 
   async updateUser(id: string, dto: any) {

@@ -4,7 +4,7 @@ import React, { createContext, useContext, useState, useEffect, useCallback } fr
 import { useRouter, usePathname } from 'next/navigation';
 import api from '@/lib/api';
 
-export type UserRole = 'ADMIN' | 'HOD' | 'FACULTY' | 'STUDENT' | 'EXAM_CELL' | 'TPO' | 'ALUMNI' | 'PARENT' | 'FEE_ADMIN' | 'LIBRARY_ADMIN';
+export type UserRole = 'PRINCIPAL' | 'ADMIN' | 'HOD' | 'FACULTY' | 'STUDENT' | 'EXAM_CELL' | 'TPO' | 'ALUMNI' | 'PARENT' | 'FEE_ADMIN' | 'LIBRARY_ADMIN';
 
 export interface User {
     id: string;
@@ -13,6 +13,10 @@ export interface User {
     phone?: string;
     role: UserRole;
     isActive: boolean;
+    permissions?: string[];
+    responsibilityLabel?: string;
+    departmentScope?: string;
+    lastLoginAt?: string;
     student?: {
         id: string;
         rollNo: string;
@@ -87,6 +91,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
         // Route based on role
         const roleRoutes: Record<UserRole, string> = {
+            PRINCIPAL: '/dashboard/principal',
             ADMIN: '/dashboard/admin',
             HOD: '/dashboard/hod',
             FACULTY: '/dashboard/faculty',
@@ -121,4 +126,13 @@ export function useAuth() {
     const ctx = useContext(AuthContext);
     if (!ctx) throw new Error('useAuth must be used within AuthProvider');
     return ctx;
+}
+
+export function hasAdminPermission(user: User | null, permission: string): boolean {
+    if (!user) return false;
+    if (user.role === 'PRINCIPAL') return true;
+    if (user.role !== 'ADMIN') return false;
+    const perms = user.permissions || [];
+    if (perms.includes('*')) return true;
+    return perms.includes(permission);
 }

@@ -17,8 +17,15 @@ export class PrismaService
 
   private async ensureV2Tables() {
     const ddlStatements = [
+      `ALTER TYPE "UserRole" ADD VALUE IF NOT EXISTS 'PRINCIPAL';`,
       `ALTER TYPE "UserRole" ADD VALUE IF NOT EXISTS 'FEE_ADMIN';`,
       `ALTER TYPE "UserRole" ADD VALUE IF NOT EXISTS 'LIBRARY_ADMIN';`,
+      `ALTER TABLE "users" ADD COLUMN IF NOT EXISTS "permissions" TEXT[] NOT NULL DEFAULT ARRAY[]::TEXT[];`,
+      `ALTER TABLE "users" ADD COLUMN IF NOT EXISTS "responsibilityLabel" TEXT;`,
+      `ALTER TABLE "users" ADD COLUMN IF NOT EXISTS "departmentScope" TEXT;`,
+      `ALTER TABLE "users" ADD COLUMN IF NOT EXISTS "tokenVersion" INTEGER NOT NULL DEFAULT 1;`,
+      `ALTER TABLE "users" ADD COLUMN IF NOT EXISTS "lastLoginAt" TIMESTAMP(3);`,
+      `ALTER TABLE "users" ADD COLUMN IF NOT EXISTS "invitedById" TEXT;`,
       `CREATE TABLE IF NOT EXISTS "fee_structures" (
         "id" TEXT NOT NULL,
         "name" TEXT NOT NULL,
@@ -279,6 +286,51 @@ export class PrismaService
         "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
         "updatedAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
         CONSTRAINT "student_experiences_pkey" PRIMARY KEY ("id")
+      );`,
+      `CREATE TABLE IF NOT EXISTS "admin_invitations" (
+        "id" TEXT NOT NULL,
+        "email" TEXT NOT NULL,
+        "name" TEXT NOT NULL,
+        "role" "UserRole" NOT NULL DEFAULT 'ADMIN',
+        "responsibilityLabel" TEXT,
+        "permissions" TEXT[] NOT NULL DEFAULT ARRAY[]::TEXT[],
+        "departmentScope" TEXT,
+        "token" TEXT NOT NULL,
+        "expiresAt" TIMESTAMP(3) NOT NULL,
+        "acceptedAt" TIMESTAMP(3),
+        "invitedById" TEXT NOT NULL,
+        "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        CONSTRAINT "admin_invitations_pkey" PRIMARY KEY ("id")
+      );`,
+      `CREATE UNIQUE INDEX IF NOT EXISTS "admin_invitations_token_key" ON "admin_invitations"("token");`,
+      `CREATE TABLE IF NOT EXISTS "principal_approvals" (
+        "id" TEXT NOT NULL,
+        "title" TEXT NOT NULL,
+        "category" TEXT NOT NULL DEFAULT 'POLICY_CHANGE',
+        "description" TEXT NOT NULL,
+        "payloadJson" TEXT NOT NULL DEFAULT '{}',
+        "requestedById" TEXT NOT NULL,
+        "requestedByName" TEXT,
+        "requestedByRole" TEXT,
+        "departmentId" TEXT,
+        "status" TEXT NOT NULL DEFAULT 'PENDING',
+        "principalComments" TEXT,
+        "reviewedById" TEXT,
+        "reviewedAt" TIMESTAMP(3),
+        "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        "updatedAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        CONSTRAINT "principal_approvals_pkey" PRIMARY KEY ("id")
+      );`,
+      `CREATE TABLE IF NOT EXISTS "ai_feedback" (
+        "id" TEXT NOT NULL,
+        "userId" TEXT NOT NULL,
+        "role" TEXT NOT NULL,
+        "query" TEXT NOT NULL,
+        "answerPreview" TEXT,
+        "rating" TEXT NOT NULL,
+        "comment" TEXT,
+        "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        CONSTRAINT "ai_feedback_pkey" PRIMARY KEY ("id")
       );`,
     ];
 
