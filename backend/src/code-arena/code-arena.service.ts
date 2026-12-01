@@ -129,7 +129,67 @@ export class CodeArenaService {
       go: { lang: 'go', version: '1.16.2' },
     };
 
-    // Tier 1: Wandbox API (CORS-free server execution for C, Java, Python, C++, JS)
+    // Tier 1: Godbolt Compiler Explorer (fast, reliable server execution for C, C++, Java, Python)
+    const godboltMap: Record<string, { compiler: string; lang: string }> = {
+      c: { compiler: 'cg141', lang: 'c' },
+      cpp: { compiler: 'g141', lang: 'c++' },
+      'c++': { compiler: 'g141', lang: 'c++' },
+      java: { compiler: 'java2100', lang: 'java' },
+      python: { compiler: 'python312', lang: 'python' },
+      py: { compiler: 'python312', lang: 'python' },
+    };
+    const gbCfg = godboltMap[langKey];
+    if (gbCfg) {
+      try {
+        const preparedCode =
+          langKey === 'java'
+            ? code.replace(/\bpublic\s+class\s+/g, 'class ')
+            : code;
+
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), 14000);
+        const res = await fetch(`https://godbolt.org/api/compiler/${gbCfg.compiler}/compile`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+          signal: controller.signal,
+          body: JSON.stringify({
+            source: preparedCode,
+            options: {
+              executeParameters: { args: '', stdin: stdin || '' },
+              compilerOptions: { executorRequest: true },
+            },
+            lang: gbCfg.lang,
+          }),
+        });
+        clearTimeout(timer);
+
+        if (res.ok) {
+          const d: any = await res.json();
+          const elapsed = Date.now() - startTime;
+          const outText = Array.isArray(d.stdout) ? d.stdout.map((x: any) => x.text ?? '').join('\n') : '';
+          const errText = Array.isArray(d.stderr) ? d.stderr.map((x: any) => x.text ?? '').join('\n') : '';
+          const buildErr = Array.isArray(d.buildResult?.stderr)
+            ? d.buildResult.stderr.map((x: any) => x.text ?? '').join('\n')
+            : '';
+
+          if (!d.didExecute && (buildErr || errText)) {
+            return { stdout: '', stderr: '', compileError: (buildErr || errText).trim(), executionTime: elapsed };
+          }
+          if (d.didExecute) {
+            return {
+              stdout: outText,
+              stderr: errText.trim(),
+              compileError: null,
+              executionTime: elapsed,
+            };
+          }
+        }
+      } catch {
+        // Fall through to Wandbox
+      }
+    }
+
+    // Tier 2: Wandbox API (CORS-free server execution for C, Java, Python, C++, JS, TS, Rust, Go)
     const wbCfg = wandboxMap[langKey] || wandboxMap.python;
     try {
       // Wandbox saves the main file as prog.java — strip `public` before top-level class so javac compiles any class name
@@ -159,16 +219,20 @@ export class CodeArenaService {
         const compilerErr = (result.compiler_error || '').trim();
         const progErr = (result.program_error || '').trim();
         const progOut = result.program_output || '';
+        const isTransientOciErr =
+          /OCI runtime error|crun:\s*clone|Resource temporarily unavailable/i.test(compilerErr + '\n' + progErr);
 
-        if (compilerErr && result.status !== '0' && !progOut) {
-          return { stdout: '', stderr: '', compileError: compilerErr, executionTime: elapsed };
+        if (!isTransientOciErr) {
+          if (compilerErr && result.status !== '0' && !progOut) {
+            return { stdout: '', stderr: '', compileError: compilerErr, executionTime: elapsed };
+          }
+          return {
+            stdout: progOut,
+            stderr: progErr || (result.signal ? `Terminated by signal: ${result.signal}` : ''),
+            compileError: null,
+            executionTime: elapsed,
+          };
         }
-        return {
-          stdout: progOut,
-          stderr: progErr || (result.signal ? `Terminated by signal: ${result.signal}` : ''),
-          compileError: null,
-          executionTime: elapsed,
-        };
       }
     } catch {
       // Fall through to Piston / local fallback
