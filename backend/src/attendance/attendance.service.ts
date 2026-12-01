@@ -233,14 +233,14 @@ export class AttendanceService {
     });
 
     for (const s of students) {
-      await this.webhooks.studentAbsent({
+      this.webhooks.studentAbsent({
         studentName: s.user.name,
         studentEmail: s.user.email,
         rollNo: s.rollNo,
         subject: subjectName,
         date: dateStr,
         hourIndex: session.hourIndex || 0,
-      });
+      }).catch(() => {});
     }
   }
 
@@ -353,7 +353,7 @@ export class AttendanceService {
       const percentage = Math.round((attended / totalSessions) * 100);
 
       if (percentage < 75) {
-        await this.webhooks.lowAttendanceAlert(
+        this.webhooks.lowAttendanceAlert(
           {
             name: student.user.name,
             email: student.user.email,
@@ -361,7 +361,7 @@ export class AttendanceService {
           },
           subjectName,
           percentage,
-        );
+        ).catch(() => {});
       }
     }
   }

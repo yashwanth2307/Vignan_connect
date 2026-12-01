@@ -25,25 +25,20 @@ export class AnnouncementsService {
       include: { createdBy: { select: { name: true, role: true } } },
     });
 
-    // Fire n8n webhook
-    await this.webhooks.announcementCreated({
+    // Fire webhooks and push notifications asynchronously without blocking HTTP response
+    this.webhooks.announcementCreated({
       ...announcement,
       createdBy: announcement.createdBy.name,
-    });
+    }).catch(() => {});
 
-    // Trigger in-app Web Push notification to target users
-    try {
-      await this.pushService.sendToAll(
-        {
-          title: `📢 ${announcement.title}`,
-          body: announcement.message,
-          url: '/dashboard/student',
-        },
-        announcement.targetRole,
-      );
-    } catch (e) {
-      console.error('Failed to dispatch web push notification:', e);
-    }
+    this.pushService.sendToAll(
+      {
+        title: `📢 ${announcement.title}`,
+        body: announcement.message,
+        url: '/dashboard/student',
+      },
+      announcement.targetRole,
+    ).catch((err) => console.error('Push Notification Error:', err));
 
     return announcement;
   }

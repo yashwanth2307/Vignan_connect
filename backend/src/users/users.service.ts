@@ -115,8 +115,8 @@ export class UsersService {
       include: { student: { include: { section: true, department: true } } },
     });
 
-    // Fire n8n webhook
-    await this.webhooks.studentCreated(result, password);
+    // Fire webhook non-blocking
+    this.webhooks.studentCreated(result, password).catch(() => {});
 
     return result;
   }
@@ -154,8 +154,8 @@ export class UsersService {
       include: { faculty: { include: { department: true } } },
     });
 
-    // Fire n8n webhook
-    await this.webhooks.facultyCreated(result, password);
+    // Fire webhook non-blocking
+    this.webhooks.facultyCreated(result, password).catch(() => {});
 
     return result;
   }
@@ -218,8 +218,8 @@ export class UsersService {
           include: { faculty: { include: { department: true } } },
         });
 
-        // Fire n8n webhook for bulk too
-        await this.webhooks.facultyCreated(result, password);
+        // Fire n8n webhook for bulk too (non-blocking)
+        this.webhooks.facultyCreated(result, password).catch(() => {});
 
         results.push({
           empId: faculty.empId,
@@ -528,11 +528,11 @@ export class UsersService {
       },
     });
 
-    // Send welcome email to TPO/Exam Cell staff
-    await this.webhooks.facultyCreated(
+    // Send welcome email to TPO/Exam Cell staff (non-blocking)
+    this.webhooks.facultyCreated(
       { name: result.name, email: result.email, faculty: { empId: result.role, department: { name: 'Administration' } } },
       password,
-    );
+    ).catch(() => {});
 
     return result;
   }

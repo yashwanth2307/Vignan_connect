@@ -38,8 +38,10 @@ export class PlacementsService {
       } as any,
     });
 
-    // Fire n8n webhook
-    await this.webhooks.placementDriveCreated(drive);
+    // Fire n8n/email notifications asynchronously so HTTP POST never times out
+    this.webhooks.placementDriveCreated(drive).catch((e) =>
+      console.error('Placement webhook error:', e?.message || e),
+    );
 
     return drive;
   }
