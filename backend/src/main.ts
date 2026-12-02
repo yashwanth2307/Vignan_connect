@@ -12,12 +12,14 @@ async function bootstrap() {
   // Security Headers (Helmet)
   app.use(
     helmet({
-      contentSecurityPolicy: false, // Allowed for Swagger UI & embedded video
+      contentSecurityPolicy: false,
       crossOriginResourcePolicy: { policy: 'cross-origin' },
+      frameguard: { action: 'deny' },
+      referrerPolicy: { policy: 'strict-origin-when-cross-origin' },
     }),
   );
 
-  // CORS Security — allow production domain + localhost
+  // CORS Security — strictly allow production domain, Vercel previews, & localhost
   const allowedOrigins = [
     'https://vignan-connect.vercel.app',
     'http://localhost:3000',
@@ -29,21 +31,28 @@ async function bootstrap() {
 
   app.enableCors({
     origin: (origin, callback) => {
-      if (!origin || allowedOrigins.includes(origin) || process.env.NODE_ENV !== 'production') {
+      if (
+        !origin ||
+        allowedOrigins.includes(origin) ||
+        /^https:\/\/vignan-connect(-[a-z0-9-]+)?\.vercel\.app$/i.test(origin) ||
+        process.env.NODE_ENV !== 'production'
+      ) {
         callback(null, true);
       } else {
-        callback(null, true); // Fallback to safe pass
+        callback(new Error('Not allowed by CORS policy'), false);
       }
     },
     credentials: true,
+    methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
+    allowedHeaders: ['Content-Type', 'Authorization'],
   });
 
-  // Increase payload size limit
+  // Guard against oversized JSON payload DoS
   const express = require('express');
   const path = require('path');
   const fs = require('fs');
-  app.use(express.json({ limit: '50mb' }));
-  app.use(express.urlencoded({ limit: '50mb', extended: true }));
+  app.use(express.json({ limit: '10mb' }));
+  app.use(express.urlencoded({ limit: '10mb', extended: true }));
 
   // Serve uploaded files statically
   const uploadsDir = path.join(process.cwd(), 'uploads');
@@ -66,17 +75,19 @@ async function bootstrap() {
   // Global prefix
   app.setGlobalPrefix('api');
 
-  // Swagger
-  const config = new DocumentBuilder()
-    .setTitle('V-Connect 2.0 API')
-    .setDescription(
-      'Vignan Institute of Technology and Science — College ERP + LMS API',
-    )
-    .setVersion('2.0')
-    .addBearerAuth()
-    .build();
-  const document = SwaggerModule.createDocument(app, config);
-  SwaggerModule.setup('api/docs', app, document);
+  // Swagger (disabled in production unless explicitly opted in)
+  if (process.env.NODE_ENV !== 'production' || process.env.ENABLE_SWAGGER === 'true') {
+    const config = new DocumentBuilder()
+      .setTitle('V-Connect 2.0 API')
+      .setDescription(
+        'Vignan Institute of Technology and Science — College ERP + LMS API',
+      )
+      .setVersion('2.0')
+      .addBearerAuth()
+      .build();
+    const document = SwaggerModule.createDocument(app, config);
+    SwaggerModule.setup('api/docs', app, document);
+  }
 
   // WebSocket adapter
   app.useWebSocketAdapter(new IoAdapter(app));

@@ -154,9 +154,10 @@ export class ExamController {
   }
 
   @Get('hall-tickets/:id')
-  @ApiOperation({ summary: 'Get single hall ticket details' })
-  getHallTicketById(@Param('id') id: string) {
-    return this.service.getHallTicketById(id);
+  @Roles(UserRole.EXAM_CELL, UserRole.ADMIN, UserRole.PRINCIPAL, UserRole.STUDENT)
+  @ApiOperation({ summary: 'Get single hall ticket details (IDOR protected)' })
+  getHallTicketById(@Param('id') id: string, @Req() req: any) {
+    return this.service.getHallTicketById(id, req.user.sub, req.user.role);
   }
 
   // ── Marks Verification ──

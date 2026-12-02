@@ -673,7 +673,7 @@ export class ExamService {
     return enrichedTickets;
   }
 
-  async getHallTicketById(id: string) {
+  async getHallTicketById(id: string, requesterUserId?: string, requesterRole?: string) {
     const ticket = await this.prisma.hallTicket.findUnique({
       where: { id },
       include: {
@@ -698,6 +698,9 @@ export class ExamService {
       },
     });
     if (!ticket) throw new NotFoundException('Hall ticket not found');
+    if (requesterRole === 'STUDENT' && ticket.student.userId !== requesterUserId) {
+      throw new ForbiddenException('You can only access your own hall ticket');
+    }
 
     const config = await this.getExamConfig();
     let subjects = ticket.semester.examSessions.map((es, idx) => ({
