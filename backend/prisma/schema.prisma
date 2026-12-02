@@ -250,6 +250,8 @@ model Student {
   department      Department @relation(fields: [departmentId], references: [id])
   regulationId    String
   regulation      Regulation @relation(fields: [regulationId], references: [id])
+  mentorId        String?
+  mentor          Faculty?   @relation("StudentMentor", fields: [mentorId], references: [id])
   batchStartYear  Int
   batchEndYear    Int
   currentYear     Int        @default(1) // 1-4
@@ -363,6 +365,7 @@ model Faculty {
   workloads           FacultyWorkload[]
   appraisals          FacultyAppraisal[]
   talentShortlists    TalentShortlist[]
+  mentees             Student[]            @relation("StudentMentor")
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt

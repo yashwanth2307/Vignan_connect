@@ -23,27 +23,50 @@ export class AcademicIntelligenceController {
   constructor(private readonly service: AcademicIntelligenceService) {}
 
   @Get('risk-summary')
-  @Roles(UserRole.ADMIN, UserRole.HOD, UserRole.FACULTY)
-  @ApiOperation({ summary: 'Get cohort risk indicators, distribution, and critical student list' })
-  getRiskSummary() {
-    return this.service.getRiskSummary();
+  @Roles(UserRole.ADMIN, UserRole.HOD, UserRole.FACULTY, UserRole.PRINCIPAL)
+  @ApiOperation({ summary: 'Get cohort risk indicators, distribution, and critical student list with assigned mentors' })
+  getRiskSummary(@Req() req: any) {
+    return this.service.getRiskSummary(req.user.sub, req.user.role);
+  }
+
+  @Get('mentors')
+  @Roles(UserRole.ADMIN, UserRole.HOD, UserRole.FACULTY, UserRole.PRINCIPAL)
+  @ApiOperation({ summary: 'List faculty mentors, sections, and student mentor assignments' })
+  getMentors(@Req() req: any) {
+    return this.service.getMentorsAndAssignments(req.user.sub, req.user.role);
+  }
+
+  @Post('assign-mentor')
+  @Roles(UserRole.ADMIN, UserRole.HOD, UserRole.PRINCIPAL)
+  @ApiOperation({ summary: 'Assign a faculty mentor to a section or selected students' })
+  assignMentor(
+    @Body() body: { facultyId: string; sectionId?: string; studentIds?: string[] },
+    @Req() req: any,
+  ) {
+    return this.service.assignMentor(req.user.sub, req.user.role, body);
   }
 
   @Get('student/:id')
-  @Roles(UserRole.ADMIN, UserRole.HOD, UserRole.FACULTY)
+  @Roles(UserRole.ADMIN, UserRole.HOD, UserRole.FACULTY, UserRole.PRINCIPAL)
   @ApiOperation({ summary: 'Get deep risk factor breakdown for a specific student' })
   getStudentRisk(@Param('id') id: string) {
     return this.service.getStudentRisk(id);
   }
 
   @Post('mentor-alerts')
-  @Roles(UserRole.FACULTY, UserRole.HOD, UserRole.ADMIN)
-  @ApiOperation({ summary: 'Trigger a mentor alert for an at-risk student' })
+  @Roles(UserRole.FACULTY, UserRole.HOD, UserRole.ADMIN, UserRole.PRINCIPAL)
+  @ApiOperation({ summary: 'Trigger a mentor alert routed to the student assigned mentor' })
   createMentorAlert(
-    @Body() body: { studentId: string; alertType: string; message: string },
+    @Body() body: { studentId: string; alertType: string; message: string; overrideMentorFacultyId?: string },
     @Req() req: any,
   ) {
-    return this.service.createMentorAlert(body.studentId, req.user.sub, body.alertType, body.message);
+    return this.service.createMentorAlert(
+      body.studentId,
+      req.user.sub,
+      body.alertType,
+      body.message,
+      body.overrideMentorFacultyId,
+    );
   }
 
   @Get('my-alerts')
@@ -51,6 +74,13 @@ export class AcademicIntelligenceController {
   @ApiOperation({ summary: 'List alerts assigned to current mentor' })
   getMyAlerts(@Req() req: any) {
     return this.service.getMyAlerts(req.user.sub);
+  }
+
+  @Get('student-alerts')
+  @Roles(UserRole.STUDENT)
+  @ApiOperation({ summary: 'List risk counseling alerts for the logged-in student' })
+  getStudentAlerts(@Req() req: any) {
+    return this.service.getStudentAlerts(req.user.sub);
   }
 
   @Patch('alerts/:id/resolve')

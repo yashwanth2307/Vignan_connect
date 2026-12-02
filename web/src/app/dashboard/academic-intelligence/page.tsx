@@ -18,11 +18,20 @@ export default function AcademicIntelligencePage() {
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
   const [myAlerts, setMyAlerts] = useState<any[]>([]);
+  const [activeTab, setActiveTab] = useState<'risk' | 'mentors' | 'inbox'>('risk');
+  const [mentorData, setMentorData] = useState<{ mentors: any[]; sections: any[]; students: any[] }>({
+    mentors: [],
+    sections: [],
+    students: [],
+  });
+  const [assignMode, setAssignMode] = useState<'section' | 'student'>('section');
+  const [assignForm, setAssignForm] = useState({ facultyId: '', sectionId: '', studentId: '' });
+  const [assigning, setAssigning] = useState(false);
 
   // Alert Modal
   const [showAlertModal, setShowAlertModal] = useState(false);
   const [selectedStudent, setSelectedStudent] = useState<any | null>(null);
-  const [alertForm, setAlertForm] = useState({ alertType: 'LOW_ATTENDANCE', message: '' });
+  const [alertForm, setAlertForm] = useState({ alertType: 'LOW_ATTENDANCE', message: '', overrideMentorFacultyId: '' });
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   useEffect(() => {
@@ -32,16 +41,45 @@ export default function AcademicIntelligencePage() {
   const loadData = async () => {
     try {
       setLoading(true);
-      const [sumData, alertsData] = await Promise.all([
+      const [sumData, alertsData, mentorsRes] = await Promise.all([
         api.get<any>('/academic-intelligence/risk-summary'),
         api.get<any[]>('/academic-intelligence/my-alerts').catch(() => []),
+        api.get<any>('/academic-intelligence/mentors').catch(() => ({ mentors: [], sections: [], students: [] })),
       ]);
       setSummary(sumData);
-      setMyAlerts(alertsData);
+      setMyAlerts(alertsData || []);
+      setMentorData(mentorsRes || { mentors: [], sections: [], students: [] });
+      if (mentorsRes?.mentors?.length > 0 && !assignForm.facultyId) {
+        setAssignForm((prev) => ({
+          ...prev,
+          facultyId: mentorsRes.mentors[0].id,
+          sectionId: mentorsRes.sections?.[0]?.id || '',
+          studentId: mentorsRes.students?.[0]?.id || '',
+        }));
+      }
     } catch (err) {
       console.error(err);
     } finally {
       setLoading(false);
+    }
+  };
+
+  const handleAssignMentor = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!assignForm.facultyId) return;
+    try {
+      setAssigning(true);
+      const payload =
+        assignMode === 'section'
+          ? { facultyId: assignForm.facultyId, sectionId: assignForm.sectionId }
+          : { facultyId: assignForm.facultyId, studentIds: [assignForm.studentId] };
+      const res = await api.post<any>('/academic-intelligence/assign-mentor', payload);
+      alert(res?.message || 'Mentor assigned successfully');
+      await loadData();
+    } catch (err: any) {
+      alert(err?.message || 'Failed to assign mentor');
+    } finally {
+      setAssigning(false);
     }
   };
 
@@ -50,6 +88,7 @@ export default function AcademicIntelligencePage() {
     setAlertForm({
       alertType: student.attendancePercent < 75 ? 'LOW_ATTENDANCE' : 'FAILING_INTERNALS',
       message: `Student ${student.name} (${student.rollNo}) has attendance of ${student.attendancePercent}% and internal score ${student.avgInternal}/30. Mentor intervention recommended.`,
+      overrideMentorFacultyId: student.mentor?.id || '',
     });
     setShowAlertModal(true);
   };
@@ -59,12 +98,14 @@ export default function AcademicIntelligencePage() {
     if (!selectedStudent) return;
     try {
       setIsSubmitting(true);
-      await api.post('/academic-intelligence/mentor-alerts', {
+      const res = await api.post<any>('/academic-intelligence/mentor-alerts', {
         studentId: selectedStudent.id,
         alertType: alertForm.alertType,
         message: alertForm.message,
+        ...(alertForm.overrideMentorFacultyId ? { overrideMentorFacultyId: alertForm.overrideMentorFacultyId } : {}),
       });
-      alert('Mentor alert logged successfully');
+      const recipient = res?.dispatchedTo?.name ? ` to ${res.dispatchedTo.name}` : '';
+      alert(`Mentor alert dispatched${recipient} successfully!`);
       setShowAlertModal(false);
       loadData();
     } catch (err: any) {
@@ -93,15 +134,59 @@ export default function AcademicIntelligencePage() {
 
   return (
     <div className="space-y-6">
-      {/* Title */}
-      <div>
-        <h1 className="text-2xl font-bold tracking-tight text-gray-900 dark:text-white flex items-center gap-2">
-          <ShieldAlert className="w-7 h-7 text-amber-600" />
-          Academic Intelligence & Early-Risk Warning
-        </h1>
-        <p className="text-sm text-gray-500 dark:text-gray-400">
-          Transparent, rule-based indicators identifying attendance deficits (&lt;75%) and internal performance gaps.
-        </p>
+      {/* Title & Workflow Explainer */}
+      <div className="space-y-4">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div>
+            <h1 className="text-2xl font-bold tracking-tight text-gray-900 dark:text-white flex items-center gap-2">
+              <ShieldAlert className="w-7 h-7 text-amber-600" />
+              Academic Intelligence &amp; Mentor Alert Workflow
+            </h1>
+            <p className="text-sm text-gray-500 dark:text-gray-400">
+              Assign Faculty Mentors, monitor at-risk students (&lt;75% attendance / low internals), and route alerts directly to each student&apos;s mentor.
+            </p>
+          </div>
+          <div className="flex items-center gap-1 bg-gray-100 dark:bg-gray-800 p-1 rounded-xl text-xs font-semibold">
+            <button
+              onClick={() => setActiveTab('risk')}
+              className={`px-3 py-1.5 rounded-lg transition-all ${activeTab === 'risk' ? 'bg-white dark:bg-gray-900 shadow-2xs text-amber-600' : 'text-gray-500'}`}
+            >
+              At-Risk Students ({filteredStudents.length})
+            </button>
+            {['ADMIN', 'HOD', 'PRINCIPAL'].includes(user?.role || '') && (
+              <button
+                onClick={() => setActiveTab('mentors')}
+                className={`px-3 py-1.5 rounded-lg transition-all ${activeTab === 'mentors' ? 'bg-white dark:bg-gray-900 shadow-2xs text-indigo-600' : 'text-gray-500'}`}
+              >
+                Assign Mentors
+              </button>
+            )}
+            {['FACULTY', 'HOD'].includes(user?.role || '') && (
+              <button
+                onClick={() => setActiveTab('inbox')}
+                className={`px-3 py-1.5 rounded-lg transition-all ${activeTab === 'inbox' ? 'bg-white dark:bg-gray-900 shadow-2xs text-emerald-600' : 'text-gray-500'}`}
+              >
+                My Mentee Alerts ({myAlerts.length})
+              </button>
+            )}
+          </div>
+        </div>
+
+        {/* 3-Step Workflow Strip */}
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
+          <div className="p-3 rounded-xl bg-indigo-50/70 dark:bg-indigo-950/30 border border-indigo-200/70 dark:border-indigo-900">
+            <p className="font-bold text-indigo-700 dark:text-indigo-300">1. Assign Faculty Mentors</p>
+            <p className="text-gray-600 dark:text-gray-400 mt-0.5">HOD/Admin assigns a Faculty Mentor to each section or student.</p>
+          </div>
+          <div className="p-3 rounded-xl bg-amber-50/70 dark:bg-amber-950/30 border border-amber-200/70 dark:border-amber-900">
+            <p className="font-bold text-amber-700 dark:text-amber-300">2. Auto-Detect Risk</p>
+            <p className="text-gray-600 dark:text-gray-400 mt-0.5">Attendance &lt;75% or internals &lt;14/30 automatically flags the student.</p>
+          </div>
+          <div className="p-3 rounded-xl bg-emerald-50/70 dark:bg-emerald-950/30 border border-emerald-200/70 dark:border-emerald-900">
+            <p className="font-bold text-emerald-700 dark:text-emerald-300">3. Dispatch to Assigned Mentor</p>
+            <p className="text-gray-600 dark:text-gray-400 mt-0.5">Alert routes to the student&apos;s assigned Mentor&apos;s inbox for counseling &amp; resolution.</p>
+          </div>
+        </div>
       </div>
 
       {/* Metric Cards */}
@@ -175,7 +260,165 @@ export default function AcademicIntelligencePage() {
         </Card>
       </div>
 
+      {/* Tab 2: Assign Mentors */}
+      {activeTab === 'mentors' && (
+        <div className="space-y-4">
+          <Card className="bg-white dark:bg-gray-800 border-gray-100 dark:border-gray-700">
+            <CardHeader>
+              <CardTitle className="text-base">Assign Faculty Mentor to Section or Student</CardTitle>
+            </CardHeader>
+            <CardContent className="space-y-4">
+              <div className="flex gap-2 text-xs">
+                <Button
+                  type="button"
+                  size="sm"
+                  variant={assignMode === 'section' ? 'default' : 'outline'}
+                  onClick={() => setAssignMode('section')}
+                >
+                  Assign to Entire Section
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant={assignMode === 'student' ? 'default' : 'outline'}
+                  onClick={() => setAssignMode('student')}
+                >
+                  Assign to Individual Student
+                </Button>
+              </div>
+              <form onSubmit={handleAssignMentor} className="grid grid-cols-1 md:grid-cols-3 gap-4 items-end">
+                <div>
+                  <Label className="text-xs font-semibold">Select Faculty Mentor *</Label>
+                  <select
+                    required
+                    value={assignForm.facultyId}
+                    onChange={(e) => setAssignForm({ ...assignForm, facultyId: e.target.value })}
+                    className="w-full mt-1 h-10 rounded-lg border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-900 px-3 text-xs"
+                  >
+                    {mentorData.mentors.map((m: any) => (
+                      <option key={m.id} value={m.id}>
+                        {m.name} ({m.empId} • {m.departmentCode} • {m.menteesCount} mentees)
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                {assignMode === 'section' ? (
+                  <div>
+                    <Label className="text-xs font-semibold">Select Section *</Label>
+                    <select
+                      required
+                      value={assignForm.sectionId}
+                      onChange={(e) => setAssignForm({ ...assignForm, sectionId: e.target.value })}
+                      className="w-full mt-1 h-10 rounded-lg border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-900 px-3 text-xs"
+                    >
+                      {mentorData.sections.map((sec: any) => (
+                        <option key={sec.id} value={sec.id}>
+                          {sec.departmentCode} — Section {sec.name}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                ) : (
+                  <div>
+                    <Label className="text-xs font-semibold">Select Student *</Label>
+                    <select
+                      required
+                      value={assignForm.studentId}
+                      onChange={(e) => setAssignForm({ ...assignForm, studentId: e.target.value })}
+                      className="w-full mt-1 h-10 rounded-lg border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-900 px-3 text-xs"
+                    >
+                      {mentorData.students.map((st: any) => (
+                        <option key={st.id} value={st.id}>
+                          {st.rollNo} — {st.name} ({st.sectionName})
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                )}
+                <Button type="submit" disabled={assigning} className="bg-indigo-600 hover:bg-indigo-700 text-white text-xs h-10">
+                  {assigning ? 'Assigning...' : 'Save Mentor Assignment'}
+                </Button>
+              </form>
+            </CardContent>
+          </Card>
+
+          <Card className="bg-white dark:bg-gray-800 border-gray-100 dark:border-gray-700">
+            <CardHeader>
+              <CardTitle className="text-base">Current Student-Mentor Mapping ({mentorData.students.length})</CardTitle>
+            </CardHeader>
+            <CardContent className="p-0 overflow-x-auto">
+              <table className="w-full text-left text-xs">
+                <thead>
+                  <tr className="border-b border-gray-100 dark:border-gray-700 text-gray-500 uppercase">
+                    <th className="p-3 pl-5">Roll No</th>
+                    <th className="p-3">Student</th>
+                    <th className="p-3">Section</th>
+                    <th className="p-3">Assigned Mentor</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-gray-100 dark:divide-gray-700/60">
+                  {mentorData.students.slice(0, 60).map((st: any) => (
+                    <tr key={st.id}>
+                      <td className="p-3 pl-5 font-mono font-semibold">{st.rollNo}</td>
+                      <td className="p-3">{st.name}</td>
+                      <td className="p-3">{st.departmentCode} • {st.sectionName}</td>
+                      <td className="p-3">
+                        {st.mentorName ? (
+                          <span className="px-2 py-0.5 rounded bg-emerald-100 text-emerald-700 dark:bg-emerald-950 dark:text-emerald-300 font-semibold">
+                            {st.mentorName}
+                          </span>
+                        ) : (
+                          <span className="text-gray-400 italic">Unassigned</span>
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </CardContent>
+          </Card>
+        </div>
+      )}
+
+      {/* Tab 3: Mentor Alerts Inbox */}
+      {activeTab === 'inbox' && (
+        <Card className="bg-white dark:bg-gray-800 border-gray-100 dark:border-gray-700">
+          <CardHeader>
+            <CardTitle className="text-base">Alerts Assigned to Me ({myAlerts.length})</CardTitle>
+          </CardHeader>
+          <CardContent>
+            {myAlerts.length === 0 ? (
+              <p className="py-10 text-center text-xs text-gray-400">No mentor alerts assigned to you right now.</p>
+            ) : (
+              <div className="space-y-3">
+                {myAlerts.map((al: any) => (
+                  <div key={al.id} className="p-4 rounded-xl border border-gray-200 dark:border-gray-700 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
+                    <div className="space-y-1">
+                      <div className="flex items-center gap-2">
+                        <span className="font-bold text-sm">{al.student?.user?.name} ({al.student?.rollNo})</span>
+                        <span className={`px-2 py-0.5 rounded text-[10px] font-bold ${al.status === 'RESOLVED' ? 'bg-emerald-100 text-emerald-700' : 'bg-amber-100 text-amber-700'}`}>
+                          {al.status}
+                        </span>
+                        <span className="text-[10px] text-gray-400">{al.alertType}</span>
+                      </div>
+                      <p className="text-gray-600 dark:text-gray-300">{al.message}</p>
+                      {al.resolvedNotes && <p className="text-emerald-600 italic">Resolution: {al.resolvedNotes}</p>}
+                    </div>
+                    {al.status !== 'RESOLVED' && (
+                      <Button size="sm" onClick={() => handleResolveAlert(al.id)} className="bg-emerald-600 text-white text-xs shrink-0">
+                        <Check className="w-3.5 h-3.5 mr-1" /> Mark Resolved
+                      </Button>
+                    )}
+                  </div>
+                ))}
+              </div>
+            )}
+          </CardContent>
+        </Card>
+      )}
+
       {/* At-Risk Students Table */}
+      {activeTab === 'risk' && (
       <Card className="bg-white dark:bg-gray-800 border-gray-100 dark:border-gray-700 shadow-xs">
         <CardHeader className="p-5 border-b border-gray-100 dark:border-gray-700 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
           <CardTitle className="text-base font-bold text-gray-900 dark:text-white flex items-center gap-2">
@@ -207,6 +450,7 @@ export default function AcademicIntelligencePage() {
                   <th className="p-3.5">Attendance</th>
                   <th className="p-3.5">Avg Internal</th>
                   <th className="p-3.5">Risk Level</th>
+                  <th className="p-3.5">Assigned Mentor</th>
                   <th className="p-3.5">Identified Risk Factors</th>
                   <th className="p-3.5 pr-5 text-right">Intervention</th>
                 </tr>
@@ -241,6 +485,18 @@ export default function AcademicIntelligencePage() {
                       </span>
                     </td>
                     <td className="p-3.5">
+                      {s.mentor ? (
+                        <div>
+                          <p className="font-semibold text-indigo-700 dark:text-indigo-300">{s.mentor.name}</p>
+                          <p className="text-[10px] text-gray-400">{s.mentor.empId}</p>
+                        </div>
+                      ) : (
+                        <span className="text-[10px] px-2 py-0.5 rounded bg-gray-100 dark:bg-gray-700 text-gray-500">
+                          Unassigned
+                        </span>
+                      )}
+                    </td>
+                    <td className="p-3.5">
                       <div className="flex flex-wrap gap-1 max-w-xs">
                         {s.riskFactors.map((rf: string, i: number) => (
                           <span key={i} className="text-[10px] bg-gray-100 dark:bg-gray-700 px-2 py-0.5 rounded text-gray-600 dark:text-gray-300">
@@ -265,17 +521,40 @@ export default function AcademicIntelligencePage() {
           )}
         </CardContent>
       </Card>
+      )}
 
       {/* Alert Modal */}
       {showAlertModal && selectedStudent && (
         <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs flex items-center justify-center p-4">
           <div className="bg-white dark:bg-gray-800 rounded-2xl max-w-md w-full p-6 shadow-xl border border-gray-100 dark:border-gray-700 space-y-4">
             <h3 className="text-base font-bold text-gray-900 dark:text-white flex items-center gap-2">
-              <Bell className="w-5 h-5 text-amber-600" /> Log Mentor Alert
+              <Bell className="w-5 h-5 text-amber-600" /> Dispatch Mentor Alert
             </h3>
             <p className="text-xs text-gray-500">
               Trigger formal academic counseling notification for <strong>{selectedStudent.name}</strong> ({selectedStudent.rollNo}).
             </p>
+            <div className="p-3 rounded-xl bg-indigo-50/70 dark:bg-indigo-950/30 border border-indigo-200 dark:border-indigo-900 text-xs">
+              <p className="font-semibold text-indigo-700 dark:text-indigo-300">
+                Alert Recipient: {selectedStudent.mentor ? `${selectedStudent.mentor.name} (${selectedStudent.mentor.email})` : 'No Mentor Assigned Yet'}
+              </p>
+              {!selectedStudent.mentor && mentorData.mentors.length > 0 && (
+                <div className="mt-2">
+                  <Label className="text-[11px] font-semibold">Assign &amp; Route to Faculty Mentor:</Label>
+                  <select
+                    value={alertForm.overrideMentorFacultyId}
+                    onChange={(e) => setAlertForm({ ...alertForm, overrideMentorFacultyId: e.target.value })}
+                    className="w-full mt-1 p-1.5 rounded-lg border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-900 text-xs"
+                  >
+                    <option value="">Route to Me (Acting Mentor)</option>
+                    {mentorData.mentors.map((m: any) => (
+                      <option key={m.id} value={m.id}>
+                        {m.name} ({m.empId} • {m.departmentCode})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
+            </div>
             <form onSubmit={handleSendAlert} className="space-y-4">
               <div>
                 <Label className="text-xs font-semibold">Alert Reason</Label>

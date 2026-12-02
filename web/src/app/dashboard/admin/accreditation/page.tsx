@@ -79,6 +79,31 @@ export default function AccreditationPage() {
     }
   };
 
+  const handleExportReport = () => {
+    const headers = ['Faculty', 'Department', 'Type', 'Title', 'Journal/Conference/Issuer', 'Indexed In', 'Citations', 'Date', 'DOI/URL'];
+    const rows = publications.map((p: any) => [
+      p.faculty?.user?.name || '',
+      p.faculty?.department?.code || '',
+      p.publicationType || 'JOURNAL',
+      p.title || '',
+      p.journalOrConfName || '',
+      p.indexedIn || '',
+      String(p.citationCount ?? 0),
+      p.publicationDate ? new Date(p.publicationDate).toISOString().slice(0, 10) : '',
+      p.doiOrUrl || '',
+    ]);
+    const csv = [headers, ...rows]
+      .map((r) => r.map((cell) => `"${String(cell).replace(/"/g, '""')}"`).join(','))
+      .join('\n');
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `Vignan_Accreditation_Publications_Report_${new Date().toISOString().slice(0, 10)}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
   return (
     <div className="space-y-6">
       {/* Header */}
@@ -89,10 +114,27 @@ export default function AccreditationPage() {
             Accreditation Management (NAAC / NBA / NIRF)
           </h1>
           <p className="text-sm text-gray-500 dark:text-gray-400">
-            Version-aware criteria hierarchies, faculty research publication tracking, and centralized audit evidence vault.
+            Version-aware criteria hierarchies, faculty &amp; HOD research publication tracking, and centralized audit evidence vault.
           </p>
         </div>
+        <div className="flex items-center gap-2">
+          <Button onClick={handleExportReport} variant="outline" className="text-xs flex items-center gap-1.5">
+            <FileText className="w-4 h-4 text-indigo-600" /> Export Report (CSV)
+          </Button>
+        </div>
       </div>
+
+      {/* What Accreditation Criteria Do (Explainer) */}
+      <Card className="bg-indigo-50/50 dark:bg-indigo-950/20 border-indigo-200 dark:border-indigo-900">
+        <CardContent className="p-4 text-xs text-gray-700 dark:text-gray-300 space-y-1.5">
+          <p className="font-bold text-indigo-700 dark:text-indigo-300 flex items-center gap-1.5">
+            <ShieldCheck className="w-4 h-4" /> Role of Accreditation Criteria (NAAC, NBA &amp; NIRF)
+          </p>
+          <p>
+            <strong>NAAC (Criteria 1–7)</strong> grades the overall college (A++, A+, A) based on Curriculum, LMS Teaching-Learning, <strong>Faculty/HOD Research &amp; Patents (Criterion 3)</strong>, Infrastructure, Student Placements (Criterion 5), and Faculty FDPs/Certificates (Criterion 6). <strong>NBA</strong> accredits individual B.Tech programs on Outcome-Based Education (CO-PO attainment &amp; Student-Faculty Ratio), while <strong>NIRF</strong> ranks colleges nationally using Research &amp; Citations (RP) + Graduation Outcomes (GO). Every publication, patent, or certificate added by Faculty or HODs automatically feeds these reports.
+          </p>
+        </CardContent>
+      </Card>
 
       {/* Institutional Metrics Overview */}
       {summary && (

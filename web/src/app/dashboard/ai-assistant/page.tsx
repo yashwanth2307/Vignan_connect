@@ -77,6 +77,30 @@ const ROLE_PROMPTS: Record<string, string[]> = {
   ],
 };
 
+const getRoleWelcomeMessage = (role?: string, name?: string): string => {
+  const greeting = `Hello ${name || ''}! I am your **V-Connect 2.0 Smart Campus AI Assistant**`;
+  switch (role) {
+    case 'PRINCIPAL':
+      return `${greeting} (**Principal Executive Advisor**).\n\nI have live institutional access across all departments to help you:\n• **Institution-Wide Monitoring** — overall student/faculty strength, attendance health & semester pass rates\n• **Placement & Fee Oversight** — drive progress, verified packages, and outstanding fee dues\n• **Approval & Accreditation Readiness** — pending Principal approvals, NAAC/NBA metrics & research publications`;
+    case 'ADMIN':
+      return `${greeting} (**Administrator Operations Copilot**).\n\nI assist you within your assigned RBAC permissions to:\n• **Monitor Accounts & Admissions** — active/inactive users, student bulk import checks & department strength\n• **Track Academic Structure** — subjects, sections, regulations & timetable coverage\n• **Audit & Operations** — review operational summaries and institutional reports`;
+    case 'HOD':
+      return `${greeting} (**Head of Department Copilot**).\n\nI connect directly to your department's live records to:\n• **Monitor Department Health** — section-wise attendance shortages, at-risk students & mentor alerts\n• **Faculty & Research Oversight** — pending faculty leaves, workload & department publications\n• **Discover Student Talent** — find students in your department by skills, projects & certifications`;
+    case 'FACULTY':
+      return `${greeting} (**Faculty Teaching & Mentoring Copilot**).\n\nI connect directly with your allocated subjects and sections to:\n• **Spot Danger-Zone Students** — identify students with low marks or attendance <75% in your classes\n• **Track Teaching & LMS** — review your allocated sections, topics taught & quiz analytics\n• **Discover Student Talent** — find students with React, Python, AI, or hackathon skills`;
+    case 'EXAM_CELL':
+      return `${greeting} (**Exam Cell Operations Copilot**).\n\nI connect with examination records to help you:\n• **Track Exam Readiness** — active exam sessions, barcode scripts & faculty evaluation progress\n• **Verify Marks & Results** — pending marks verification, released results & hall ticket status`;
+    case 'TPO':
+      return `${greeting} (**Training & Placement Copilot**).\n\nI connect with campus placement & internship drives to:\n• **Summarize Drive Pipeline** — active placement drives, internship listings & student applications\n• **Check Eligibility Rules** — verify branch, CGPA & backlog criteria across cohorts`;
+    case 'FEE_ADMIN':
+      return `${greeting} (**Fee Administration Copilot**).\n\nI connect with live fee ledgers and transport records to:\n• **Track Collections & Dues** — total tuition collected, pending balances & quota breakdowns\n• **Monitor Bus Pass Eligibility** — active bus commuters and pending transport fees`;
+    case 'LIBRARY_ADMIN':
+      return `${greeting} (**Library Operations Copilot**).\n\nI connect with the library catalog and circulation ledger to:\n• **Track Inventory & Circulation** — total titles, available vs issued copies & low-stock alerts\n• **Monitor Overdue Books** — active borrowers and overdue returns`;
+    default:
+      return `${greeting}.\n\nI connect directly with your verified profile, posted certifications, projects, coding activity, attendance, and semester marks to:\n• **Auto-Generate ATS Resumes** (real PDF & Word export — not webpage prints)\n• **Recommend What to Learn Next** based on your skills, branch, and placement targets\n• **Check Section Materials & Deadlines** uploaded by your allocated faculty`;
+  }
+};
+
 function AiAssistantWorkspace() {
   const { user } = useAuth();
   const searchParams = useSearchParams();
@@ -98,10 +122,21 @@ function AiAssistantWorkspace() {
   const [messages, setMessages] = useState<Message[]>([
     {
       role: 'assistant',
-      content: `Hello ${user?.name || ''}! I am your **V-Connect 2.0 Smart Campus AI Assistant**.\n\nI connect directly with your verified profile, posted certifications, projects, coding activity, attendance, and semester marks to:\n• **Auto-Generate ATS Resumes** (real PDF & Word export — not webpage prints)\n• **Recommend What to Learn Next** based on your skills, branch, and placement targets\n• **Answer Academic & Campus Queries** with official record links`,
+      content: getRoleWelcomeMessage(user?.role, user?.name),
       timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
     },
   ]);
+
+  useEffect(() => {
+    if (user?.role) {
+      setMessages((prev) => {
+        if (prev.length === 1 && prev[0].role === 'assistant') {
+          return [{ ...prev[0], content: getRoleWelcomeMessage(user.role, user.name) }];
+        }
+        return prev;
+      });
+    }
+  }, [user?.role, user?.name]);
   const [input, setInput] = useState('');
   const [chatLoading, setChatLoading] = useState(false);
 
