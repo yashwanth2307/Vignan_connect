@@ -11,6 +11,7 @@ import {
 } from 'lucide-react';
 import api from '@/lib/api';
 import { useAuth } from '@/contexts/auth-context';
+import * as XLSX from 'xlsx';
 
 export default function AcademicIntelligencePage() {
   const { user } = useAuth();
@@ -27,6 +28,7 @@ export default function AcademicIntelligencePage() {
   const [assignMode, setAssignMode] = useState<'section' | 'student'>('section');
   const [assignForm, setAssignForm] = useState({ facultyId: '', sectionId: '', studentId: '' });
   const [assigning, setAssigning] = useState(false);
+  const [downloadingAiExcel, setDownloadingAiExcel] = useState(false);
 
   // Alert Modal
   const [showAlertModal, setShowAlertModal] = useState(false);
@@ -35,8 +37,58 @@ export default function AcademicIntelligencePage() {
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   useEffect(() => {
+    if (typeof window !== 'undefined') {
+      const tabParam = new URLSearchParams(window.location.search).get('tab');
+      if (tabParam === 'mentors' || tabParam === 'inbox' || tabParam === 'risk') {
+        setActiveTab(tabParam);
+      }
+    }
     loadData();
   }, []);
+
+  const handleDownloadAiMenteeExcel = async (facultyId?: string) => {
+    try {
+      setDownloadingAiExcel(true);
+      const q = facultyId ? `?facultyId=${encodeURIComponent(facultyId)}` : '';
+      const report = await api.get<{ mentorName: string; totalMentees: number; rows: any[] }>(
+        `/academic-intelligence/mentees/ai-report${q}`,
+      );
+      if (!report?.rows || report.rows.length === 0) {
+        alert('No mentees are assigned yet for this mentor filter. Assign mentees first.');
+        return;
+      }
+      const excelRows = report.rows.map((r) => ({
+        'Roll No': r.rollNo,
+        'Student Name': r.studentName,
+        Email: r.email,
+        Department: r.department,
+        Section: r.section,
+        Semester: r.semester,
+        'Attendance %': r.attendancePercent,
+        'Avg Internal (/30)': r.avgInternal,
+        'Certificates Count': r.certificatesCount,
+        'Certificates Details': r.certificates,
+        'Projects Count': r.projectsCount,
+        'Projects Details': r.projects,
+        'Key Skills': r.skills,
+        'AI Readiness Score (/100)': r.aiReadinessScore,
+        'AI Readiness Tier': r.aiTier,
+        'AI Portfolio Analysis': r.aiSummary,
+        'AI Recommended Next Step': r.aiRecommendation,
+      }));
+      const ws = XLSX.utils.json_to_sheet(excelRows);
+      const wb = XLSX.utils.book_new();
+      XLSX.utils.book_append_sheet(wb, ws, 'AI Mentee Analysis');
+      XLSX.writeFile(
+        wb,
+        `Mentor_AI_Certificates_Projects_Report_${new Date().toISOString().slice(0, 10)}.xlsx`,
+      );
+    } catch (err: any) {
+      alert(err?.message || 'Failed to generate AI Excel report');
+    } finally {
+      setDownloadingAiExcel(false);
+    }
+  };
 
   const loadData = async () => {
     try {
@@ -169,6 +221,15 @@ export default function AcademicIntelligencePage() {
                 My Mentee Alerts ({myAlerts.length})
               </button>
             )}
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={downloadingAiExcel}
+              onClick={() => handleDownloadAiMenteeExcel()}
+              className="text-xs h-8 ml-1 bg-white dark:bg-gray-900"
+            >
+              {downloadingAiExcel ? 'Analyzing...' : 'Download AI Mentee Excel (.xlsx)'}
+            </Button>
           </div>
         </div>
 

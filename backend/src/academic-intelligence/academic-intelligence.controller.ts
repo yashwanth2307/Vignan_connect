@@ -83,6 +83,13 @@ export class AcademicIntelligenceController {
     return this.service.getStudentAlerts(req.user.sub);
   }
 
+  @Get('mentees/ai-report')
+  @Roles(UserRole.FACULTY, UserRole.HOD, UserRole.ADMIN, UserRole.PRINCIPAL)
+  @ApiOperation({ summary: 'Generate AI-analyzed report of mentor students certificates and projects for Excel export' })
+  getMenteeAiReport(@Req() req: any) {
+    return this.service.getMenteeAiReport(req.user.sub, req.user.role, req.query?.facultyId);
+  }
+
   @Patch('alerts/:id/resolve')
   @Roles(UserRole.FACULTY, UserRole.HOD, UserRole.ADMIN)
   @ApiOperation({ summary: 'Resolve an active mentor alert' })

@@ -340,6 +340,131 @@ export class AcademicIntelligenceService {
     });
   }
 
+  // ── AI-Analyzed Mentee Certificates & Projects Report (for Excel Export) ──
+  async getMenteeAiReport(userId: string, role: string, facultyId?: string) {
+    let targetFacultyId = facultyId;
+    let mentorName = 'Department / Institution Cohort';
+
+    if (!targetFacultyId && (role === 'FACULTY' || role === 'HOD')) {
+      const fac = await this.prisma.faculty.findUnique({
+        where: { userId },
+        include: { user: { select: { name: true } } },
+      });
+      if (fac) {
+        targetFacultyId = fac.id;
+        mentorName = fac.user.name;
+      }
+    } else if (targetFacultyId) {
+      const fac = await this.prisma.faculty.findUnique({
+        where: { id: targetFacultyId },
+        include: { user: { select: { name: true } } },
+      });
+      if (fac) mentorName = fac.user.name;
+    }
+
+    const students = await this.prisma.student.findMany({
+      where: targetFacultyId ? { mentorId: targetFacultyId } : {},
+      include: {
+        user: { select: { name: true, email: true } },
+        department: { select: { code: true } },
+        section: { select: { name: true } },
+        skillProfile: true,
+        certifications: { orderBy: { createdAt: 'desc' } },
+        projects: { orderBy: { createdAt: 'desc' } },
+        achievements: { orderBy: { createdAt: 'desc' } },
+        attendanceRecords: { select: { status: true } },
+        marks: { where: { status: 'RELEASED' }, select: { internal: true } },
+      },
+      orderBy: { rollNo: 'asc' },
+      take: 250,
+    });
+
+    const rows = students.map((s) => {
+      const totalSess = s.attendanceRecords.length;
+      const present = s.attendanceRecords.filter((r) => r.status === 'PRESENT' || r.status === 'OD').length;
+      const attendancePercent = totalSess > 0 ? Math.round((present / totalSess) * 100) : 100;
+
+      const internalScores = s.marks.map((m) => m.internal || 0);
+      const avgInternal =
+        internalScores.length > 0
+          ? Math.round(internalScores.reduce((a, b) => a + b, 0) / internalScores.length)
+          : 25;
+
+      const skills = [
+        ...(s.skillProfile?.primarySkills || []),
+        ...(s.skillProfile?.secondarySkills || []),
+      ];
+      const certsList = s.certifications.map((c) => `${c.title} (${c.issuingOrg})`).join('; ');
+      const projectsList = s.projects
+        .map((p) => `${p.title}${p.technologies?.length ? ` [${p.technologies.join(', ')}]` : ''}`)
+        .join('; ');
+
+      // AI Readiness Scoring & Narrative Analysis per student
+      let readiness = 20;
+      readiness += Math.min(25, s.projects.length * 10);
+      readiness += Math.min(20, s.certifications.length * 8);
+      readiness += Math.min(15, skills.length * 3);
+      readiness += attendancePercent >= 75 ? 10 : 0;
+      readiness += avgInternal >= 18 ? 10 : avgInternal >= 14 ? 5 : 0;
+      readiness = Math.min(100, readiness);
+
+      const strengths: string[] = [];
+      const gaps: string[] = [];
+
+      if (s.projects.length >= 2) strengths.push(`${s.projects.length} real-world projects`);
+      else if (s.projects.length === 1) strengths.push('1 project built');
+      else gaps.push('needs at least 2 portfolio projects');
+
+      if (s.certifications.length >= 2) strengths.push(`${s.certifications.length} verified certifications`);
+      else if (s.certifications.length === 1) strengths.push('1 certification');
+      else gaps.push('needs industry certifications (NPTEL/AWS/Coursera)');
+
+      if (attendancePercent < 75) gaps.push(`low attendance (${attendancePercent}%)`);
+      if (avgInternal < 14) gaps.push(`weak internals (${avgInternal}/30)`);
+      if (skills.length < 3) gaps.push('expand core technical stack');
+
+      const tier = readiness >= 75 ? 'Placement-Ready' : readiness >= 50 ? 'Developing' : 'Needs Mentoring';
+      const aiSummary = `[${tier}] ${strengths.length ? `Strengths: ${strengths.join(', ')}.` : 'Early-stage profile.'} ${gaps.length ? `Gaps: ${gaps.join('; ')}.` : 'Strong overall balance.'}`;
+
+      let aiRecommendation = 'Maintain momentum and practice mock interviews in Code Arena.';
+      if (attendancePercent < 75 || avgInternal < 14) {
+        aiRecommendation = 'Immediate academic counseling: bring attendance >=75% and attend remedial internal prep.';
+      } else if (s.projects.length === 0) {
+        aiRecommendation = 'Build and deploy 1-2 full-stack or core branch projects with GitHub links.';
+      } else if (s.certifications.length === 0) {
+        aiRecommendation = 'Complete 1-2 verified certifications (NPTEL, AWS Cloud, or Python/Java) and upload proof.';
+      }
+
+      return {
+        rollNo: s.rollNo,
+        studentName: s.user.name,
+        email: s.user.email,
+        department: s.department.code,
+        section: s.section.name,
+        semester: s.currentSemester,
+        attendancePercent,
+        avgInternal,
+        certificatesCount: s.certifications.length,
+        certificates: certsList || 'None',
+        projectsCount: s.projects.length,
+        projects: projectsList || 'None',
+        achievementsCount: s.achievements.length,
+        skills: skills.join(', ') || 'None',
+        aiReadinessScore: readiness,
+        aiTier: tier,
+        aiSummary,
+        aiRecommendation,
+      };
+    });
+
+    return {
+      mentorName,
+      totalMentees: rows.length,
+      generatedAt: new Date().toISOString(),
+      rows,
+    };
+  }
+
   async getMyAlerts(userId: string) {
     return this.prisma.mentorAlert.findMany({
       where: { mentorId: userId },

@@ -14,7 +14,7 @@ import {
     ChevronLeft, ChevronRight, Sun, Moon, Menu,
     UserCircle, Layers, Award, ClipboardList, Video, Code2, Trophy, Upload, MessageCircle, Briefcase,
     CalendarDays, ArrowUpCircle, Ticket, FileSpreadsheet, Camera, Send, Sparkles,
-    Bot, CreditCard, Library, Bus, Home, Activity, FileCheck, ShieldCheck, Search
+    Bot, CreditCard, Library, Bus, Home, Activity, FileCheck, ShieldCheck, Search, UserCheck
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -37,7 +37,6 @@ const principalNav: NavItem[] = [
     { label: 'Admin Accounts & PBAC', href: '/dashboard/admin/users?tab=admins', icon: ShieldCheck, badge: 'Gov' },
     { label: 'Academic Intelligence', href: '/dashboard/academic-intelligence', icon: Activity },
     { label: 'Accreditation (NAAC/NBA)', href: '/dashboard/admin/accreditation', icon: Award },
-    { label: 'Admissions CRM', href: '/dashboard/admin/admissions', icon: FileCheck },
     { label: 'Fee Collection Reports', href: '/dashboard/fee-admin', icon: CreditCard },
     { label: 'Library Overview', href: '/dashboard/library-admin', icon: Library },
     { label: 'Student Talent Discovery', href: '/dashboard/faculty/talent', icon: Sparkles },
@@ -50,6 +49,7 @@ const adminNav: NavItem[] = [
     { label: 'Dashboard', href: '/dashboard/admin', icon: LayoutDashboard },
     { label: 'AI Campus Assistant', href: '/dashboard/ai-assistant', icon: Bot, badge: 'AI' },
     { label: 'Academic Intelligence', href: '/dashboard/academic-intelligence', icon: ShieldCheck, badge: 'New', requiredPerm: 'VIEW_REPORTS' },
+    { label: 'Assign Mentors', href: '/dashboard/academic-intelligence?tab=mentors', icon: UserCheck, requiredPerm: 'EDIT_STUDENTS' },
     { label: 'Accreditation (NAAC/NBA)', href: '/dashboard/admin/accreditation', icon: Award, requiredPerm: 'VIEW_REPORTS' },
     { label: 'Departments', href: '/dashboard/admin/departments', icon: Building2, requiredPerm: 'MANAGE_DEPARTMENTS' },
     { label: 'Sections', href: '/dashboard/admin/sections', icon: Layers, requiredPerm: 'MANAGE_DEPARTMENTS' },
@@ -78,6 +78,7 @@ const hodNav: NavItem[] = [
     { label: 'AI Campus Assistant', href: '/dashboard/ai-assistant', icon: Bot, badge: 'AI' },
     { label: 'LMS Courses', href: '/dashboard/lms', icon: BookOpen },
     { label: 'Academic Intelligence', href: '/dashboard/academic-intelligence', icon: ShieldCheck },
+    { label: 'Assign Mentors', href: '/dashboard/academic-intelligence?tab=mentors', icon: UserCheck },
     { label: 'Publications & Research', href: '/dashboard/faculty/publications', icon: BookOpen },
     { label: 'Accreditation Metrics', href: '/dashboard/admin/accreditation', icon: Award },
     { label: 'Sections', href: '/dashboard/admin/sections', icon: Layers },
