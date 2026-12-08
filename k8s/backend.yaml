@@ -1,0 +1,82 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: vconnect-backend
+  namespace: vconnect
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: vconnect-backend
+  template:
+    metadata:
+      labels:
+        app: vconnect-backend
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/path: "/api/metrics"
+        prometheus.io/port: "4000"
+    spec:
+      containers:
+        - name: backend
+          # Replace with your AWS ECR URI: <account>.dkr.ecr.ap-south-1.amazonaws.com/vconnect-backend:latest
+          image: vconnect-backend:latest
+          imagePullPolicy: IfNotPresent
+          ports:
+            - containerPort: 4000
+          envFrom:
+            - configMapRef:
+                name: vconnect-config
+            - secretRef:
+                name: vconnect-secrets
+          readinessProbe:
+            httpGet:
+              path: /api/metrics
+              port: 4000
+            initialDelaySeconds: 15
+            periodSeconds: 10
+          livenessProbe:
+            httpGet:
+              path: /api/metrics
+              port: 4000
+            initialDelaySeconds: 30
+            periodSeconds: 20
+          resources:
+            requests:
+              cpu: "250m"
+              memory: "512Mi"
+            limits:
+              cpu: "1000m"
+              memory: "1024Mi"
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: vconnect-backend
+  namespace: vconnect
+spec:
+  selector:
+    app: vconnect-backend
+  ports:
+    - port: 4000
+      targetPort: 4000
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: vconnect-backend-hpa
+  namespace: vconnect
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: vconnect-backend
+  minReplicas: 2
+  maxReplicas: 8
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target:
+          type: Utilization
+          averageUtilization: 70

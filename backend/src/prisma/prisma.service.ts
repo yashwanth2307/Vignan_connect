@@ -438,6 +438,19 @@ export class PrismaService
         "resolvedAt" TIMESTAMP(3),
         CONSTRAINT "mentor_alerts_pkey" PRIMARY KEY ("id")
       );`,
+      `CREATE TABLE IF NOT EXISTS "rag_document_chunks" (
+        "id" TEXT NOT NULL,
+        "sourceId" TEXT NOT NULL,
+        "sourceType" TEXT NOT NULL,
+        "sourceTitle" TEXT NOT NULL,
+        "sectionId" TEXT,
+        "courseOfferingId" TEXT,
+        "chunkIndex" INTEGER NOT NULL DEFAULT 0,
+        "content" TEXT NOT NULL,
+        "embeddingJson" TEXT,
+        "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        CONSTRAINT "rag_document_chunks_pkey" PRIMARY KEY ("id")
+      );`,
     ];
 
     for (const sql of ddlStatements) {

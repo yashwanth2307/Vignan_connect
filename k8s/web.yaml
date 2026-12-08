@@ -1,0 +1,72 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: vconnect-web
+  namespace: vconnect
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: vconnect-web
+  template:
+    metadata:
+      labels:
+        app: vconnect-web
+    spec:
+      containers:
+        - name: web
+          # Replace with your AWS ECR URI: <account>.dkr.ecr.ap-south-1.amazonaws.com/vconnect-web:latest
+          image: vconnect-web:latest
+          imagePullPolicy: IfNotPresent
+          ports:
+            - containerPort: 3000
+          envFrom:
+            - configMapRef:
+                name: vconnect-config
+          resources:
+            requests:
+              cpu: "150m"
+              memory: "256Mi"
+            limits:
+              cpu: "500m"
+              memory: "512Mi"
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: vconnect-web
+  namespace: vconnect
+spec:
+  selector:
+    app: vconnect-web
+  ports:
+    - port: 3000
+      targetPort: 3000
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: vconnect-ingress
+  namespace: vconnect
+  annotations:
+    kubernetes.io/ingress.class: alb
+    alb.ingress.kubernetes.io/scheme: internet-facing
+    alb.ingress.kubernetes.io/target-type: ip
+spec:
+  rules:
+    - http:
+        paths:
+          - path: /api
+            pathType: Prefix
+            backend:
+              service:
+                name: vconnect-backend
+                port:
+                  number: 4000
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: vconnect-web
+                port:
+                  number: 3000

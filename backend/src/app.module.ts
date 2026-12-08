@@ -44,9 +44,13 @@ import { PlacementIntelligenceModule } from './placement-intelligence/placement-
 import { AccreditationModule } from './accreditation/accreditation.module';
 import { ParentPortalModule } from './parent-portal/parent-portal.module';
 import { PrincipalModule } from './principal/principal.module';
+import { MetricsModule } from './metrics/metrics.module';
+import { MetricsInterceptor } from './metrics/metrics.interceptor';
+import { StorageModule } from './storage/storage.module';
+import { RagModule } from './rag/rag.module';
 
 import { ThrottlerModule, ThrottlerGuard } from '@nestjs/throttler';
-import { APP_GUARD } from '@nestjs/core';
+import { APP_GUARD, APP_INTERCEPTOR } from '@nestjs/core';
 
 @Module({
   imports: [
@@ -101,11 +105,18 @@ import { APP_GUARD } from '@nestjs/core';
     AccreditationModule,
     ParentPortalModule,
     PrincipalModule,
+    MetricsModule,
+    StorageModule,
+    RagModule,
   ],
   providers: [
     {
       provide: APP_GUARD,
       useClass: ThrottlerGuard,
+    },
+    {
+      provide: APP_INTERCEPTOR,
+      useClass: MetricsInterceptor,
     },
   ],
 })
